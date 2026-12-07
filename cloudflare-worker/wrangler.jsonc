@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "manafeth-ops-api",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-07",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "manafeth-ops-db",
+      "database_id": "0621750d-fa76-4dee-b81d-685a7f7e5dd6"
+    }
+  ]
+}
