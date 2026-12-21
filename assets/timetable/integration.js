@@ -18,17 +18,14 @@ export async function integrate(original,root) {
     if (a<0||b<a) throw new Error('تعذّر تهيئة واجهة الجداول');
     code=code.slice(0,a)+value+code.slice(b);
   }
-  // Keep the legacy sign-in comparison in the old file until the server is switched.
-  // It never runs when an authenticated Worker is present.
-  const matchStart=code.indexOf('const z=ce.employees.find(xe=>(xe.username||"").toLowerCase()===x),Q=z&&');
-  const matchEnd=code.indexOf('const ye=Em(Ie,ce)',matchStart);
-  if(matchStart<0||matchEnd<matchStart) throw new Error('إصدار الحسابات غير متطابق');
-  const oldComparison=code.slice(matchStart,matchEnd);
+  // Secure sign-in only: the gateway fails closed unless the Worker reports
+  // authVersion 2. opsPlusApi is declared with the imports below and filled
+  // here, so OpsPlusButton can be created wherever the bundle defines it
+  // without depending on declaration order inside the minified code.
   section('async function Yl(l,i=', 'function ii(l=', `
-    const opsNetwork=createGateway(Hm,migrationAdapter((ce,x,U)=>{
-      ${oldComparison}
-      return {ok:true,id:Ie.id};
-    }));
+    const opsNetwork=createGateway(Hm);
+    opsPlusApi.request=(...args)=>opsNetwork.request(...args);
+    opsPlusApi.credentials=(...args)=>opsNetwork.credentials(...args);
     const Yl=opsNetwork.request,t1=opsNetwork.bootstrap,di=opsNetwork.saveState;
   `);
   section('function Lb({children:l}){const[i,m]=','[u,T]=h.useState',
@@ -101,8 +98,8 @@ export async function integrate(original,root) {
   code=code.slice(0,start)+code.slice(end);
   section(',e.jsxs("button",{type:"button",className:"btn btn-secondary",onClick:()=>F(!0),style:{height:40',']}),e.jsx("div",{style:{marginTop:"1.3rem"', '', 'function Fb(');
   replace('يمكن لكل موظف تعديل اسم المستخدم وكلمة المرور الخاصة به مباشرة من الزر أعلاه أو من داخل حسابه بعد تسجيل الدخول.','تغيير بيانات الدخول متاح من داخل حسابك بعد تفعيل خدمة الحسابات الآمنة.');
-  replace('children:[S&&e.jsx("button",{type:"button",className:"btn btn-sm btn-secondary",onClick:()=>{N(null),ne("all")}', 'children:[e.jsx(OpsSwapButton,{}),S&&e.jsx("button",{type:"button",className:"btn btn-sm btn-secondary",onClick:()=>{N(null),ne("all")}');
-  replace('children:[T&&e.jsx(To,{fileType:"schedule",compact:!0})','children:[C==="taqwiyah"&&e.jsx("div",{children:e.jsx(OpsSwapButton,{})}),T&&e.jsx(To,{fileType:"schedule",compact:!0})');
+  replace('children:[S&&e.jsx("button",{type:"button",className:"btn btn-sm btn-secondary",onClick:()=>{N(null),ne("all")}', 'children:[e.jsx(OpsSwapButton,{}),e.jsx(OpsPlusButton,{}),S&&e.jsx("button",{type:"button",className:"btn btn-sm btn-secondary",onClick:()=>{N(null),ne("all")}');
+  replace('children:[T&&e.jsx(To,{fileType:"schedule",compact:!0})','children:[C==="taqwiyah"&&e.jsx("div",{children:[e.jsx(OpsSwapButton,{}),e.jsx(OpsPlusButton,{})]}),T&&e.jsx(To,{fileType:"schedule",compact:!0})');
   replace('let Z=k[D.key];','let Z=opsEscape(k[D.key]);');
   replace('function c1(l){if(!l)return;const i=','function c1(l){if(!l)return;l=opsEscapeFields(l);const i=');
   const date='const C=new Date().toLocaleDateString("ar-SA",{year:"numeric",month:"long",day:"numeric"}),A=d.length>0?';
@@ -111,11 +108,12 @@ export async function integrate(original,root) {
     const old=win+'.document.write('+arg+'),'+win+'.document.close()';
     replace(old,win+'.opener=null,'+old+',opsPrint('+win+')');
   }
-  replace('function lt({status:l,size:i="md"})','const OpsSwapButton=createSwapButton(h,Et);function lt({status:l,size:i="md"})');
+  replace('function lt({status:l,size:i="md"})','const OpsSwapButton=createSwapButton(h,Et);const OpsPlusButton=createOpsPlus(h,Et,opsPlusApi);function lt({status:l,size:i="md"})');
   const imports=`import {project as opsProject,sourceTeacher as opsSource} from "./timetable/roster.js";
     import {createSwapButton} from "./timetable/SwapButton.js";
+    import {createOpsPlus} from "./timetable/OpsPlus.js";
     import {createGateway,clean as opsClean} from "./timetable/gateway.js";
-    import {migrationAdapter} from "./timetable/transition.js";
+    const opsPlusApi={request:null,credentials:null};
     import {escapeText as opsEscape,escapeFields as opsEscapeFields,setupPrint as opsPrint} from "./timetable/reports.js";`;
   return (imports+'\n'+code).replace(/from\s*"\.\/([a-zA-Z0-9_./-]+\.js)"/g,
     (_,path)=>'from '+JSON.stringify(new URL(path,root).href));

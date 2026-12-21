@@ -1,0 +1,540 @@
+import {OPERATORS, active} from './roster.js';
+import {
+  planCover, coverMessage, whatsappText, whatsappLink,
+  weeklyReport, reportCsv, arabicDateLabel, periodNameOf,
+} from './opsPlusLogic.js';
+
+// Daily-operations dialog (absence cover, follow-up board, password reset,
+// student directory import, weekly reports). Same factory pattern as
+// SwapButton: the host injects its React instance, the ops context hook and
+// the gateway api ({request, credentials}); request(path, opts) resolves to
+// {ok, ...} and never throws for HTTP errors. The Worker re-checks every
+// permission server-side; the gating here only mirrors it for display:
+//   cover      -> operator | full_admin | approve_exception
+//   overview   -> operator | full_admin | manage_permissions
+//   passwords  -> full_admin | manage_permissions
+//   directory  -> full_admin | manage_permissions
+//   reports    -> anyone who can open the dialog (local state only)
+export function opsPlusAccess(actor) {
+  const id = actor?.employeeId || actor?.id;
+  const admin = actor?.role === 'full_admin' || actor?.systemRole === 'full_admin' ||
+    actor?.adminLevel === 'full_admin';
+  const manage = admin || actor?.permissions?.manage_permissions === true;
+  const approve = admin || actor?.permissions?.approve_exception === true;
+  const operator = OPERATORS.includes(id);
+  return {
+    operator, admin, manage, approve,
+    canOpen: operator || admin || manage || approve,
+    tabs: {
+      cover: operator || approve,
+      overview: operator || manage,
+      passwords: manage,
+      directory: manage,
+      reports: operator || admin || manage || approve,
+    },
+  };
+}
+
+const TAB_LABELS = [
+  ['cover', 'تغطية الغياب'],
+  ['overview', 'لوحة المتابعة'],
+  ['passwords', 'كلمات المرور'],
+  ['directory', 'دليل الطلاب'],
+  ['reports', 'تقارير أسبوعية'],
+];
+
+export function riyadhToday(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Riyadh', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(now);
+  const get = (type) => parts.find((p) => p.type === type)?.value;
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
+function shiftDate(date, days) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Parse pasted/imported directory lines "المعرف,الاسم" (comma, tab or
+ * semicolon separated; the name may itself contain commas). A header line
+ * and blank lines are skipped, duplicate ids keep the last row (matching
+ * the Worker). Returns {rows, invalid} where invalid counts skipped lines.
+ */
+export function parseDirectoryRows(text) {
+  const byId = new Map();
+  let invalid = 0;
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const match = /^([^,\t;]+)[,\t;](.+)$/.exec(line);
+    if (!match) { invalid += 1; continue; }
+    const id = match[1].trim().replace(/^"|"$/g, '');
+    const name = match[2].trim().replace(/^"|"$/g, '').replace(/\s+/g, ' ');
+    if (/^(id|المعرف|رقم الطالب|رقم)$/i.test(id) && /^(name|الاسم|اسم الطالب)$/i.test(name)) continue;
+    if (!id || id.length > 64 || !name || name.length > 200) { invalid += 1; continue; }
+    byId.set(id, name);
+  }
+  return {rows: [...byId.entries()].map(([id, name]) => ({id, name})), invalid};
+}
+
+async function copyText(text) {
+  try {
+    if (navigator?.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
+  } catch { /* fall through to the textarea fallback */ }
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    const done = document.execCommand('copy');
+    area.remove();
+    return done;
+  } catch { return false; }
+}
+
+export function createOpsPlus(React, useOps, api) {
+  const h = React.createElement;
+  return function OpsPlusButton() {
+    const {state, currentUser} = useOps();
+    const dialog = React.useRef(null);
+    const busyRef = React.useRef(false);
+    const [open, setOpen] = React.useState(false);
+    const [tab, setTab] = React.useState('cover');
+    const [busy, setBusyState] = React.useState(false);
+    const [notice, setNotice] = React.useState('');
+    const [error, setError] = React.useState('');
+    // Cover tab
+    const [coverDate, setCoverDate] = React.useState(() => riyadhToday());
+    const [absentIds, setAbsentIds] = React.useState([]);
+    const [search, setSearch] = React.useState('');
+    const [plan, setPlan] = React.useState(null);
+    const [approved, setApproved] = React.useState(false);
+    const [message, setMessage] = React.useState('');
+    // Overview / directory tabs
+    const [overview, setOverview] = React.useState(null);
+    const [overviewBusy, setOverviewBusy] = React.useState(false);
+    const [dirText, setDirText] = React.useState('');
+    const [dirResult, setDirResult] = React.useState('');
+    // Passwords tab
+    const [resetId, setResetId] = React.useState('');
+    const [confirmingReset, setConfirmingReset] = React.useState(false);
+    const [temporary, setTemporary] = React.useState(null);
+    // Reports tab
+    const [from, setFrom] = React.useState(() => shiftDate(riyadhToday(), -6));
+    const [to, setTo] = React.useState(() => riyadhToday());
+
+    const employees = Array.isArray(state?.employees) ? state.employees : [];
+    // Mirror the Worker's checks, which read the stored employee record —
+    // currentUser.permissions is a merged preset and can overstate access.
+    const actor = employees.find((e) => e.id === currentUser?.employeeId) || currentUser;
+    const access = opsPlusAccess(actor);
+    const visibleTabs = TAB_LABELS.filter(([key]) => access.tabs[key]);
+    const activeEmployees = employees.filter(active)
+      .sort((a, b) => String(a.name || a.id).localeCompare(String(b.name || b.id), 'ar'));
+    const nameOf = (id) => employees.find((e) => e.id === id)?.name || id;
+
+    function setBusy(value) { busyRef.current = value; setBusyState(value); }
+    function flash(text) { setError(''); setNotice(text); }
+    function fail(text) { setNotice(''); setError(text); }
+
+    async function loadOverview() {
+      if (!api?.request || overviewBusy) return;
+      setOverviewBusy(true);
+      try {
+        const result = await api.request('/api/admin/overview');
+        if (!result?.ok) throw new Error(result?.error || 'تعذّر جلب لوحة المتابعة.');
+        setOverview(result);
+      } catch (err) { fail(err.message || 'تعذّر جلب لوحة المتابعة.'); }
+      finally { setOverviewBusy(false); }
+    }
+
+    React.useEffect(() => {
+      if (open && (tab === 'overview' || tab === 'directory') && !overview && !overviewBusy &&
+          (access.tabs.overview || access.tabs.directory)) void loadOverview();
+      // loadOverview is stable enough for this dialog; overview guards re-entry.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [open, tab]);
+
+    if (!access.canOpen || !visibleTabs.length) return null;
+    const currentTab = access.tabs[tab] ? tab : visibleTabs[0][0];
+
+    function show() {
+      setNotice(''); setError(''); setTemporary(null); setConfirmingReset(false);
+      if (!access.tabs[tab]) setTab(visibleTabs[0][0]);
+      setOpen(true);
+      dialog.current?.showModal();
+    }
+    function close() {
+      setOpen(false);
+      setTemporary(null); // a temporary password is shown once, never kept
+      setConfirmingReset(false);
+      dialog.current?.close();
+    }
+
+    // ---- Cover tab -------------------------------------------------------
+    function toggleAbsent(id, checked) {
+      setAbsentIds((prev) => checked ? [...new Set([...prev, id])] : prev.filter((x) => x !== id));
+      setPlan(null); setApproved(false); setMessage('');
+    }
+    function suggest() {
+      if (!absentIds.length) { fail('اختر غائبًا واحدًا على الأقل أولًا.'); return; }
+      setError(''); setNotice('');
+      setPlan(planCover(state, coverDate, absentIds));
+      setApproved(false); setMessage('');
+    }
+    // Available substitutes for one planned lesson: active, not absent, and
+    // not already teaching/covering another lesson in the same period.
+    function candidatesFor(assignment) {
+      const busyIds = new Set();
+      for (const c of state?.weeklyCommitments || []) {
+        if (!c || c.exactDate !== coverDate || c.isReserve || c.periodId !== assignment.periodId) continue;
+        const ov = state?.commitmentOverrides?.[`${c.id}__${coverDate}`];
+        if (ov?.cancelledForDate || ov?.suspendedForDate) continue;
+        const lead = ov?.newLeadEmployeeId || c.leadEmployeeId || c.employeeId;
+        if (lead) busyIds.add(lead);
+        for (const id of c.participatingEmployeeIds || []) busyIds.add(id);
+      }
+      for (const other of plan?.assignments || []) {
+        if (other.commitmentId !== assignment.commitmentId && other.periodId === assignment.periodId) {
+          busyIds.add(other.substituteId);
+        }
+      }
+      return activeEmployees.filter((e) =>
+        !absentIds.includes(e.id) &&
+        (e.id === assignment.substituteId || !busyIds.has(e.id)));
+    }
+    function changeSubstitute(commitmentId, substituteId) {
+      setPlan((prev) => prev && ({
+        ...prev,
+        assignments: prev.assignments.map((a) => a.commitmentId === commitmentId
+          ? {...a, substituteId, substituteName: nameOf(substituteId)} : a),
+      }));
+    }
+    async function approveCover() {
+      if (!plan?.assignments.length || busy) return;
+      if (!api?.request) { fail('خدمة الحسابات الآمنة غير متاحة حاليًا.'); return; }
+      setBusy(true); setError(''); setNotice('');
+      try {
+        const result = await api.request('/api/absence/cover', {
+          method: 'POST',
+          body: JSON.stringify({
+            date: coverDate,
+            assignments: plan.assignments.map(({commitmentId, absentId, substituteId}) =>
+              ({commitmentId, absentId, substituteId})),
+          }),
+        });
+        if (!result?.ok) throw new Error(result?.error || 'تعذّر اعتماد التغطية.');
+        setApproved(true);
+        setMessage(coverMessage(coverDate, plan.assignments, plan.uncovered, employees));
+        flash('تم اعتماد التغطية وحفظها. حدّث الصفحة لتراها في لوحة المتابعة والجداول.');
+      } catch (err) { fail(err.message || 'تعذّر اعتماد التغطية.'); }
+      finally { setBusy(false); }
+    }
+    async function copyNotice(assignment) {
+      const done = await copyText(whatsappText(assignment, coverDate));
+      if (done) flash(`نُسخ نص إشعار ${assignment.substituteName}. لا رقم جوال مسجلًا له في المنصة، فأرسله يدويًا.`);
+      else fail('تعذّر النسخ التلقائي. انسخ النص من رسالة المجموعة.');
+    }
+
+    function coverTab() {
+      const query = search.trim();
+      const listed = query
+        ? activeEmployees.filter((e) => String(e.name || '').includes(query))
+        : activeEmployees;
+      return h('div', {className: 'op-section'},
+        h('div', {className: 'ts-grid'},
+          h('label', {className: 'ts-label'}, 'تاريخ الغياب',
+            h('input', {type: 'date', className: 'form-input', value: coverDate, disabled: busy,
+              onChange: (e) => { setCoverDate(e.target.value); setPlan(null); setApproved(false); setMessage(''); }})),
+          h('label', {className: 'ts-label'}, 'بحث عن موظف',
+            h('input', {type: 'search', className: 'form-input', value: search, placeholder: 'اكتب جزءًا من الاسم',
+              onChange: (e) => setSearch(e.target.value)}))),
+        h('fieldset', {className: 'op-fieldset'},
+          h('legend', null, `الغائبون (${absentIds.length} مختار)`),
+          h('div', {className: 'op-checklist'},
+            listed.length ? listed.map((e) => h('label', {key: e.id, className: 'op-check'},
+              h('input', {type: 'checkbox', checked: absentIds.includes(e.id), disabled: busy,
+                onChange: (ev) => toggleAbsent(e.id, ev.target.checked)}),
+              h('span', null, e.name || e.id)))
+              : h('p', null, 'لا موظفين مطابقين للبحث.'))),
+        h('div', {className: 'ts-actions'},
+          h('button', {type: 'button', className: 'btn btn-primary', disabled: busy || !absentIds.length,
+            onClick: suggest}, 'اقتراح البدلاء')),
+        plan && h('section', {className: 'ts-preview', 'aria-label': 'إسنادات التغطية المقترحة'},
+          h('strong', null, `بدلاء ${arabicDateLabel(coverDate)}`),
+          !plan.assignments.length && !plan.uncovered.length &&
+            h('p', null, 'لا حصص للغائبين المختارين في هذا اليوم تحتاج إلى بديل (أو أنها مغطاة/ملغاة أصلًا).'),
+          plan.assignments.map((a) => {
+            const substitute = employees.find((e) => e.id === a.substituteId);
+            const link = whatsappLink(substitute, whatsappText(a, coverDate));
+            return h('div', {key: a.commitmentId, className: 'ts-result'},
+              h('b', null, `${a.periodName} · ${a.title || 'حصة'}`),
+              h('span', null, `الغائب: ${a.absentName}${a.scope ? ` · ${a.scope}` : ''}${a.venue ? ` · ${a.venue}` : ''}`),
+              h('label', {className: 'ts-label'}, 'البديل',
+                h('select', {className: 'form-input', value: a.substituteId, disabled: busy || approved,
+                  onChange: (e) => changeSubstitute(a.commitmentId, e.target.value)},
+                  candidatesFor(a).map((e) => h('option', {key: e.id, value: e.id}, e.name || e.id)))),
+              link
+                ? h('a', {className: 'btn btn-secondary op-wa', href: link, target: '_blank', rel: 'noreferrer'},
+                    `واتساب ${a.substituteName}`)
+                : h('span', {className: 'op-inline'},
+                    h('button', {type: 'button', className: 'btn btn-secondary',
+                      onClick: () => void copyNotice(a)}, 'نسخ نص الإشعار'),
+                    h('small', null, 'لا رقم جوال مسجلًا للبديل في المنصة.')));
+          }),
+          plan.uncovered.map((a) => h('p', {key: a.commitmentId, className: 'ts-alert'},
+            `دون بديل: ${a.periodName} · ${a.title || 'حصة'} (الغائب: ${a.absentName}) — ${a.reason}.`)),
+          plan.assignments.length > 0 && h('div', {className: 'ts-actions'},
+            h('button', {type: 'button', className: 'btn btn-primary', disabled: busy || approved,
+              onClick: () => void approveCover()},
+              busy ? 'جارٍ الاعتماد…' : approved ? 'تم الاعتماد' : 'اعتماد التغطية وحفظها')),
+          !plan.assignments.length && plan.uncovered.length > 0 && !message &&
+            h('div', {className: 'ts-actions'},
+              h('button', {type: 'button', className: 'btn btn-secondary',
+                onClick: () => setMessage(coverMessage(coverDate, [], plan.uncovered, employees))},
+                'عرض رسالة المجموعة')),
+          message && h('div', {className: 'op-section'},
+            h('label', {className: 'ts-label'}, 'رسالة المجموعة (جاهزة للنسخ)',
+              h('textarea', {className: 'form-input op-textarea', readOnly: true, rows: 10, value: message})),
+            h('div', {className: 'ts-actions'},
+              h('button', {type: 'button', className: 'btn btn-secondary',
+                onClick: async () => (await copyText(message)) ? flash('نُسخت رسالة المجموعة.') : fail('تعذّر النسخ التلقائي. حدّد النص وانسخه يدويًا.')},
+                'نسخ الرسالة')))));
+    }
+
+    // ---- Overview tab ----------------------------------------------------
+    function todayCovers() {
+      const today = riyadhToday();
+      const commitments = Array.isArray(state?.weeklyCommitments) ? state.weeklyCommitments : [];
+      const covers = [];
+      for (const [key, ov] of Object.entries(state?.commitmentOverrides || {})) {
+        if (!key.endsWith(`__${today}`) || !ov?.newLeadEmployeeId ||
+            ov.cancelledForDate || ov.suspendedForDate) continue;
+        const commitmentId = key.slice(0, key.length - today.length - 2);
+        const c = commitments.find((x) => x?.id === commitmentId && x.exactDate === today) ||
+          commitments.find((x) => x?.id === commitmentId);
+        covers.push({
+          key, commitment: c, substituteId: ov.newLeadEmployeeId,
+          absentId: c?.leadEmployeeId || c?.employeeId || null,
+        });
+      }
+      const usedSubstitutes = new Set(covers.map((c) => c.substituteId));
+      const unusedReserve = commitments.filter((c) =>
+        c?.exactDate === today && c.isReserve &&
+        !usedSubstitutes.has(c.leadEmployeeId || c.employeeId));
+      return {today, covers, unusedReserve};
+    }
+    function overviewTab() {
+      const {today, covers, unusedReserve} = todayCovers();
+      return h('div', {className: 'op-section'},
+        h('div', {className: 'ts-actions'},
+          h('button', {type: 'button', className: 'btn btn-secondary', disabled: overviewBusy,
+            onClick: () => void loadOverview()},
+            overviewBusy ? 'جارٍ التحديث…' : 'تحديث اللوحة')),
+        overviewBusy && !overview && h('p', null, 'جارٍ جلب بيانات المتابعة…'),
+        overview && h('section', {className: 'ts-preview'},
+          h('strong', null, 'كلمات المرور الافتراضية'),
+          h('p', null, `غيّر كلمته: ${overview.changedCount} من ${overview.totalAccounts} حسابًا. ` +
+            `تبقّى: ${(overview.mustChange || []).length}.`),
+          (overview.mustChange || []).length > 0
+            ? h('ul', {className: 'op-list'}, overview.mustChange.map((row) =>
+                h('li', {key: row.employeeId}, `${row.name || row.employeeId} (@${row.username})`)))
+            : h('p', {className: 'ts-ok'}, 'الجميع غيّروا كلماتهم الافتراضية.'),
+          h('p', null, `سجلات دليل الطلاب الحالية: ${overview.directoryCount}.`)),
+        h('section', {className: 'ts-preview'},
+          h('strong', null, `تغطيات اليوم (${arabicDateLabel(today)}): ${covers.length}`),
+          covers.length
+            ? h('ul', {className: 'op-list'}, covers.map((cover) => h('li', {key: cover.key},
+                `${cover.commitment ? periodNameOf(cover.commitment) : ''} · ` +
+                `${cover.commitment?.title || 'حصة'} — الغائب: ${cover.absentId ? nameOf(cover.absentId) : 'غير معروف'}، ` +
+                `البديل: ${nameOf(cover.substituteId)}`)))
+            : h('p', null, 'لا تغطيات مسجلة اليوم حتى الآن.'),
+          unusedReserve.length > 0 && h('p', {className: 'ts-alert'},
+            `تنبيه: ${unusedReserve.length} حصة احتياط اليوم لم يُستخدم صاحبها بديلًا بعد: ` +
+            unusedReserve.map((c) => `${periodNameOf(c)} (${nameOf(c.leadEmployeeId || c.employeeId)})`).join('، ') + '.'),
+          h('p', null, 'ملاحظة: الغياب غير المسجل في المنصة لا يظهر هنا؛ فلا يمكن الجزم بوجود حصص غائبين دون بديل إلا بعد تسجيل الغياب وتغطيته من تبويب «تغطية الغياب».')));
+    }
+
+    // ---- Passwords tab ---------------------------------------------------
+    async function resetPassword() {
+      if (!resetId || busy) return;
+      if (!confirmingReset) { setConfirmingReset(true); return; }
+      if (!api?.request) { fail('خدمة الحسابات الآمنة غير متاحة حاليًا.'); return; }
+      setBusy(true); setError(''); setNotice(''); setTemporary(null);
+      try {
+        const result = await api.request('/api/admin/reset-password', {
+          method: 'POST', body: JSON.stringify({employeeId: resetId}),
+        });
+        if (!result?.ok || !result.temporaryPassword) {
+          throw new Error(result?.error || 'تعذّرت إعادة تعيين كلمة المرور.');
+        }
+        setTemporary({employeeId: resetId, name: nameOf(resetId),
+          username: result.username, password: result.temporaryPassword});
+        setOverview(null); // must-change counts changed; refetch on demand
+        flash('أُعيد تعيين كلمة المرور. انسخ الكلمة المؤقتة الآن وسلّمها لصاحبها.');
+      } catch (err) { fail(err.message || 'تعذّرت إعادة تعيين كلمة المرور.'); }
+      finally { setBusy(false); setConfirmingReset(false); }
+    }
+    function passwordsTab() {
+      return h('div', {className: 'op-section'},
+        h('p', null, 'إعادة التعيين تولّد كلمة مؤقتة وتُلغي جلسات الموظف الحالية، ويُجبر على تغييرها عند أول دخول.'),
+        h('label', {className: 'ts-label'}, 'الموظف',
+          h('select', {className: 'form-input', value: resetId, disabled: busy,
+            onChange: (e) => { setResetId(e.target.value); setConfirmingReset(false); setTemporary(null); }},
+            h('option', {value: ''}, 'اختر الموظف'),
+            activeEmployees.map((e) => h('option', {key: e.id, value: e.id},
+              `${e.name || e.id}${e.username ? ` (@${e.username})` : ''}`)))),
+        resetId === currentUser?.employeeId && h('p', {className: 'ts-alert'},
+          'تنبيه: هذا حسابك أنت؛ بعد إعادة التعيين ستُجبر على تغيير الكلمة عند الدخول التالي.'),
+        confirmingReset && h('p', {className: 'ts-alert'},
+          `هل تؤكد إعادة تعيين كلمة مرور ${nameOf(resetId)}؟ لن تعمل كلمته الحالية بعدها.`),
+        h('div', {className: 'ts-actions'},
+          h('button', {type: 'button', className: 'btn btn-primary', disabled: busy || !resetId,
+            onClick: () => void resetPassword()},
+            busy ? 'جارٍ إعادة التعيين…' : confirmingReset ? 'تأكيد إعادة التعيين' : 'إعادة تعيين كلمة المرور'),
+          confirmingReset && h('button', {type: 'button', className: 'btn btn-secondary', disabled: busy,
+            onClick: () => setConfirmingReset(false)}, 'تراجع')),
+        temporary && h('section', {className: 'ts-preview'},
+          h('strong', null, `الكلمة المؤقتة لـ${temporary.name} (@${temporary.username})`),
+          h('code', {className: 'op-code', dir: 'ltr'}, temporary.password),
+          h('p', {className: 'ts-alert'},
+            'تُعرض هذه الكلمة مرة واحدة فقط ولن تظهر مجددًا بعد إغلاق النافذة. سيُجبر صاحبها على تغييرها عند أول دخول.'),
+          h('div', {className: 'ts-actions'},
+            h('button', {type: 'button', className: 'btn btn-secondary',
+              onClick: async () => (await copyText(temporary.password)) ? flash('نُسخت الكلمة المؤقتة.') : fail('تعذّر النسخ التلقائي. انسخها يدويًا الآن.')},
+              'نسخ الكلمة المؤقتة'))));
+    }
+
+    // ---- Directory tab ---------------------------------------------------
+    const parsed = parseDirectoryRows(dirText);
+    async function importDirectory() {
+      if (!parsed.rows.length || busy) return;
+      if (parsed.rows.length > 2000) { fail('الحد الأقصى 2000 سجل في الاستيراد الواحد. قسّم القائمة.'); return; }
+      if (!api?.request) { fail('خدمة الحسابات الآمنة غير متاحة حاليًا.'); return; }
+      setBusy(true); setError(''); setNotice(''); setDirResult('');
+      try {
+        const result = await api.request('/api/directory/import', {
+          method: 'POST', body: JSON.stringify({rows: parsed.rows}),
+        });
+        if (!result?.ok) throw new Error(result?.error || 'تعذّر استيراد الدليل.');
+        setDirResult(`تم استيراد ${result.imported} سجلًا. إجمالي الدليل الآن ${result.total} سجلًا.`);
+        setOverview((prev) => prev && {...prev, directoryCount: result.total});
+        flash('اكتمل استيراد دليل الطلاب.');
+      } catch (err) { fail(err.message || 'تعذّر استيراد الدليل.'); }
+      finally { setBusy(false); }
+    }
+    function directoryTab() {
+      return h('div', {className: 'op-section'},
+        h('p', null, overview
+          ? `سجلات الدليل الحالية: ${overview.directoryCount}.`
+          : overviewBusy ? 'جارٍ جلب عدد سجلات الدليل…' : 'عدد سجلات الدليل غير متاح حاليًا.'),
+        h('p', null, 'المصدر الحالي في المنصة ناقص ولا يحتوي أسماء الطلاب الكاملة، فيلزم لصق القائمة من سجل الجمعية: سطر لكل طالب بصيغة «المعرف,الاسم». الاستيراد يضيف ويحدّث بالمعرف ولا يحذف ما ليس في القائمة.'),
+        h('label', {className: 'ts-label'}, 'لصق أسطر الدليل (المعرف,الاسم)',
+          h('textarea', {className: 'form-input op-textarea', rows: 8, value: dirText, disabled: busy,
+            placeholder: 'مثال:\n1001,اسم الطالب الكامل\n1002,اسم طالب آخر',
+            onChange: (e) => { setDirText(e.target.value); setDirResult(''); }})),
+        h('label', {className: 'ts-label'}, 'أو اختيار ملف CSV/نصي',
+          h('input', {type: 'file', accept: '.csv,.txt,text/csv,text/plain', disabled: busy,
+            onChange: async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              try { setDirText(await file.text()); setDirResult(''); }
+              catch { fail('تعذّرت قراءة الملف.'); }
+            }})),
+        dirText.trim() && h('p', null,
+          `معاينة: ${parsed.rows.length} سجلًا صالحًا للاستيراد` +
+          (parsed.invalid ? `، وتخطّي ${parsed.invalid} سطرًا غير صالح` : '') +
+          (parsed.rows.length > 2000 ? ' — يتجاوز حد 2000 سجل للاستيراد الواحد.' : '.')),
+        h('div', {className: 'ts-actions'},
+          h('button', {type: 'button', className: 'btn btn-primary',
+            disabled: busy || !parsed.rows.length || parsed.rows.length > 2000,
+            onClick: () => void importDirectory()},
+            busy ? 'جارٍ الاستيراد…' : 'استيراد الدليل')),
+        dirResult && h('p', {className: 'ts-ok', role: 'status'}, dirResult));
+    }
+
+    // ---- Reports tab -----------------------------------------------------
+    function reportRows() {
+      try { return {rows: weeklyReport(state, {from, to})}; }
+      catch (err) { return {rows: [], error: err.message}; }
+    }
+    function downloadCsv(rows) {
+      const blob = new Blob([reportCsv(rows)], {type: 'text/csv;charset=utf-8'});
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `تقرير-أسبوعي-${from}-${to}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    function reportsTab() {
+      const {rows, error: rangeError} = reportRows();
+      const summary = [
+        `*التقرير الأسبوعي* من ${arabicDateLabel(from)} إلى ${arabicDateLabel(to)}:`,
+        ...rows.map((r) => `• ${r.departmentName}: ${r.lessons} حصة، ${r.reserveLessons} احتياط، ` +
+          `${r.coveredAbsences} غياب مغطى، ${r.evaluations} تقييم` +
+          (r.avgEvaluationPercent == null ? '' : `، متوسط التقييم ${r.avgEvaluationPercent.toFixed(1)}٪`)),
+      ].join('\n');
+      return h('div', {className: 'op-section'},
+        h('div', {className: 'ts-grid'},
+          h('label', {className: 'ts-label'}, 'من تاريخ',
+            h('input', {type: 'date', className: 'form-input', value: from,
+              onChange: (e) => setFrom(e.target.value)})),
+          h('label', {className: 'ts-label'}, 'إلى تاريخ',
+            h('input', {type: 'date', className: 'form-input', value: to,
+              onChange: (e) => setTo(e.target.value)}))),
+        rangeError
+          ? h('p', {className: 'ts-alert'}, 'نطاق التقرير غير صالح: تأكد أن تاريخ البداية قبل النهاية.')
+          : h('div', {className: 'op-tablewrap'},
+              h('table', {className: 'op-table'},
+                h('thead', null, h('tr', null,
+                  ['القسم', 'الحصص', 'الاحتياط', 'غياب مغطى', 'التقييمات', 'متوسط التقييم %']
+                    .map((label) => h('th', {key: label}, label)))),
+                h('tbody', null, rows.map((r) => h('tr', {key: r.departmentId || r.departmentName},
+                  h('td', null, r.departmentName),
+                  h('td', null, r.lessons), h('td', null, r.reserveLessons),
+                  h('td', null, r.coveredAbsences), h('td', null, r.evaluations),
+                  h('td', null, r.avgEvaluationPercent == null ? '—' : r.avgEvaluationPercent.toFixed(1))))))),
+        !rangeError && h('div', {className: 'ts-actions'},
+          h('button', {type: 'button', className: 'btn btn-primary', onClick: () => downloadCsv(rows)},
+            'تنزيل CSV'),
+          h('button', {type: 'button', className: 'btn btn-secondary',
+            onClick: async () => (await copyText(summary)) ? flash('نُسخ ملخص التقرير.') : fail('تعذّر النسخ التلقائي.')},
+            'نسخ ملخص نصي')));
+    }
+
+    const tabContent = {
+      cover: coverTab, overview: overviewTab, passwords: passwordsTab,
+      directory: directoryTab, reports: reportsTab,
+    }[currentTab];
+
+    return h(React.Fragment, null,
+      h('button', {type: 'button', className: 'btn btn-teal ts-trigger', onClick: show},
+        h('span', {'aria-hidden': true}, '☰'), 'التشغيل اليومي'),
+      h('dialog', {ref: dialog, dir: 'rtl', className: 'ts-dialog op-dialog',
+        'aria-label': 'التشغيل اليومي',
+        onCancel: (event) => { if (busyRef.current) event.preventDefault(); else close(); }},
+        h('div', {className: 'ts-inner'},
+          h('h2', null, 'التشغيل اليومي'),
+          h('div', {className: 'op-tabs', role: 'tablist', 'aria-label': 'أقسام التشغيل اليومي'},
+            visibleTabs.map(([key, label]) => h('button', {
+              key, type: 'button', role: 'tab', 'aria-selected': currentTab === key,
+              className: 'op-tab' + (currentTab === key ? ' op-tab-active' : ''),
+              disabled: busy,
+              onClick: () => { setTab(key); setNotice(''); setError(''); if (key !== 'passwords') setTemporary(null); },
+            }, label))),
+          error && h('p', {role: 'alert', className: 'ts-alert'}, error),
+          notice && h('p', {role: 'status', className: 'ts-ok'}, notice),
+          tabContent(),
+          h('div', {className: 'ts-actions'},
+            h('button', {type: 'button', className: 'btn btn-secondary', disabled: busy, onClick: close},
+              'إغلاق')))));
+  };
+}
