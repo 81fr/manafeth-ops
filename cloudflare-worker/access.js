@@ -262,12 +262,18 @@ export async function resetPassword(db,ctx,body,reply){
  if(!await attempt(db,'reset:'+actor.id,10))return reply(blank(),429);
  const account=await db.prepare('SELECT employee_id,username,version FROM ops_auth WHERE employee_id=?').bind(employeeId).first();
  if(!account)return reply(blank(),400);
- const password=temporaryPassword();
+ // The manager may set a specific temporary password instead of a
+ // generated one; it is never echoed back or written to the audit log.
+ const custom=body?.customPassword;
+ if(custom!==undefined&&(typeof custom!=='string'||custom.trim().length<8||custom.length>128
+   ||custom.toLowerCase()===account.username.toLowerCase()))
+  return reply({ok:false,error:'الكلمة المؤقتة يجب أن تكون 8 إلى 128 حرفًا ومختلفة عن اسم المستخدم.'},400);
+ const password=custom??temporaryPassword();
  const row=await verifier(password);
  const revision=account.version+1,self=employeeId===actor.id;
  const log=auditEntry(actor,'password_reset','إعادة تعيين كلمة المرور',employeeId,target.name,
-  `إعادة تعيين كلمة مرور ${target.name} (${account.username}) بكلمة مؤقتة وتغيير إجباري عند الدخول${self?' (إعادة تعيين ذاتية)':''}.`,
-  {employeeId,username:account.username,mustChange:true,selfReset:self});
+  `إعادة تعيين كلمة مرور ${target.name} (${account.username}) بكلمة مؤقتة ${custom?'حددها المدير':'مولّدة'} وتغيير إجباري عند الدخول${self?' (إعادة تعيين ذاتية)':''}.`,
+  {employeeId,username:account.username,mustChange:true,selfReset:self,customTemporary:!!custom});
  // Side effects are tied to this exact verifier so a lost version race
  // cannot delete sessions or write audit for a password that never landed.
  const guard='EXISTS(SELECT 1 FROM ops_auth WHERE employee_id=? AND version=? AND verifier=?)';
@@ -284,7 +290,8 @@ export async function resetPassword(db,ctx,body,reply){
   .bind(log.id,log.timestamp,JSON.stringify(log),employeeId,revision,row.verifier));
  const result=await db.batch(statements);
  if(result[0].meta.changes!==1||result.at(-1).meta.changes!==1)return reply(blank(),409);
- return reply({ok:true,employeeId,username:account.username,temporaryPassword:password});
+ return reply({ok:true,employeeId,username:account.username,
+  ...(custom?{customTemporary:true}:{temporaryPassword:password})});
 }
 export async function directoryImport(db,ctx,body,reply){
  const {actor}=ctx;

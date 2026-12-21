@@ -7,8 +7,23 @@ const key='timetableDec2026';
 export function clean(value) {
   return JSON.parse(JSON.stringify(value,(k,v)=>/^(?:customPassword|newPassword|currentPassword|password|passwordHash|passwordSalt|sessionToken|token|__proto__|constructor|prototype)$/i.test(k)?undefined:v));
 }
-export function createGateway(base) {
+const SESSION_KEY='manafeth_ops_session_v1';
+function defaultStorage(){
+  try{return typeof sessionStorage!=='undefined'?sessionStorage:null;}catch{return null;}
+}
+export function createGateway(base,storage=defaultStorage()) {
   let token=null, userId=null, latest=null, mode='signedOut', sessionEnd=0, saving=false;
+  // Persist only the opaque session token (never the password) in
+  // sessionStorage so a page refresh keeps the sign-in until the server
+  // session itself expires (4 hours); closing the tab drops it.
+  function persist(){
+    try{
+      if(token&&userId&&sessionEnd>Date.now())
+        storage?.setItem(SESSION_KEY,JSON.stringify({token,employeeId:userId,expiresAt:sessionEnd}));
+      else storage?.removeItem(SESSION_KEY);
+    }catch{}
+  }
+  function clearStored(){try{storage?.removeItem(SESSION_KEY);}catch{}}
   async function request(path,opts={},ms=12000,publicRequest=false) {
     if (!publicRequest && (!userId || Date.now()>=sessionEnd)) {
       if(userId) expire();
@@ -28,7 +43,7 @@ export function createGateway(base) {
     finally {clearTimeout(time);}
   }
   function expire(){
-    token=null;userId=null;latest=null;mode='signedOut';sessionEnd=0;
+    token=null;userId=null;latest=null;mode='signedOut';sessionEnd=0;clearStored();
     if(typeof window!=='undefined') window.dispatchEvent(new Event('ops-session-ended'));
   }
   const post=(path,data)=>request(path,{method:'POST',body:JSON.stringify(data)});
@@ -54,16 +69,37 @@ export function createGateway(base) {
     if (!auth.ok || !auth.token || !auth.employeeId) return failure(auth.error||wrong);
     mode='secure'; token=auth.token;userId=auth.employeeId;sessionEnd=auth.expiresAt;
     if(auth.mustChange){
+      // Do not persist yet: a refresh mid-forced-change must not restore a
+      // session that still owes a password change we cannot complete
+      // without the temporary password.
       const changed=await forcedPasswordChange(password);
       if(!changed.ok){expire();return changed;}
     }
+    persist();
+    return finishLogin(defaults);
+  }
+  async function finishLogin(defaults) {
     const first=await bootstrap();
     const rows=first?.state?.employees?.length?first.state.employees:defaults;
-    const employee=rows.find(x=>x.id===userId);
+    const employee=rows?.find(x=>x.id===userId);
     if(!first?.ok || !active(employee) || first.state?.deletedItems?.some(x=>x.entityType==='employee'&&x.entityId===userId&&!x.isRestored)) {
       expire(); return failure(wrong);
     }
     return {ok:true,employee,employees:rows,boot:first};
+  }
+  // Restore a persisted session after a page refresh. The server remains
+  // the authority: bootstrap revalidates the token, and a must-change or
+  // expired/revoked session (403/401) clears storage and fails closed.
+  async function restore(defaults) {
+    let saved=null;
+    try{saved=JSON.parse(storage?.getItem(SESSION_KEY)||'null');}catch{}
+    if(!saved||typeof saved.token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(saved.token)
+      ||typeof saved.employeeId!=='string'||!Number.isFinite(saved.expiresAt)
+      ||saved.expiresAt<=Date.now()){clearStored();return failure(wrong);}
+    mode='secure';token=saved.token;userId=saved.employeeId;sessionEnd=saved.expiresAt;
+    const result=await finishLogin(defaults);
+    if(!result.ok)expire();
+    return result;
   }
   async function forcedPasswordChange(currentPassword) {
     if(typeof document==='undefined')return failure('يجب تغيير كلمة المرور قبل استخدام المنصة.');
@@ -135,7 +171,11 @@ export function createGateway(base) {
     if (!token || mode!=='secure') return failure('تحديث بيانات الدخول متاح بعد تفعيل خدمة الحسابات الآمنة على الخادم.');
     if(data.newPassword && (data.newPassword.length<8 || data.newPassword.length>128))
       return failure('استخدم 8 إلى 128 حرفًا لكلمة المرور الجديدة.');
-    return post('/api/credentials',data);
+    const result=await post('/api/credentials',data);
+    // A password change drops the persisted token; the in-memory session
+    // continues, but the next refresh requires signing in again.
+    if(result.ok&&data.newPassword)clearStored();
+    return result;
   }
   async function swap(a,b,revision,user,employees) {
     if(saving || !userId || userId!==user?.employeeId || !canSwap(user)) return failure('لا تملك صلاحية هذا الإجراء.');
@@ -152,6 +192,6 @@ export function createGateway(base) {
       return {ok:true,plan};
     } catch(err){return failure(err.message||retry);} finally {saving=false;}
   }
-  return {login,logout,request,bootstrap,saveState,credentials,swap,
+  return {login,restore,logout,request,bootstrap,saveState,credentials,swap,
     get id(){return userId;},get plan(){return latest;},get secure(){return mode==='secure';}};
 }

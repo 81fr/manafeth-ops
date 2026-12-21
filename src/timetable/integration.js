@@ -57,7 +57,15 @@ export async function integrate(original,root) {
       const end=()=>{m(null);c(null);localStorage.removeItem(So);localStorage.removeItem(d1)};
       localStorage.removeItem(So);localStorage.removeItem(d1);
       window.addEventListener("ops-session-ended",end);
-      return ()=>window.removeEventListener("ops-session-ended",end);
+      // Restore the persisted session after a refresh; the gateway
+      // revalidates it against the server and fails closed otherwise.
+      let alive=true;
+      opsNetwork.restore(Na.employees).then(response=>{
+        if(!alive||!response?.ok)return;
+        T(old=>({...old,employees:response.employees,timetableDec2026:opsNetwork.plan}));
+        m({employeeId:response.employee.id});
+      }).catch(()=>{});
+      return ()=>{alive=false;window.removeEventListener("ops-session-ended",end)};
     },[]);
     h.useEffect(()=>{if(i&&!f)opsNetwork.logout()},[i,f]);`);
   section('const z=ce.employees.find(xe=>(xe.username||"").toLowerCase()===x),Q=z&&','const ye=Em(Ie,ce)',`
@@ -108,10 +116,14 @@ export async function integrate(original,root) {
     const old=win+'.document.write('+arg+'),'+win+'.document.close()';
     replace(old,win+'.opener=null,'+old+',opsPrint('+win+')');
   }
-  replace('function lt({status:l,size:i="md"})','const OpsSwapButton=createSwapButton(h,Et);const OpsPlusButton=createOpsPlus(h,Et,opsPlusApi);function lt({status:l,size:i="md"})');
+  // Password reset/change lives on the employees page itself: a button in
+  // every row's actions (managers reset anyone, staff change their own).
+  replace('children:[e.jsxs("button",{type:"button",className:"btn btn-sm btn-teal",onClick:()=>Ya(b,"schedule")',
+    'children:[e.jsx(OpsEmployeePasswordButton,{employee:b}),e.jsxs("button",{type:"button",className:"btn btn-sm btn-teal",onClick:()=>Ya(b,"schedule")');
+  replace('function lt({status:l,size:i="md"})','const OpsSwapButton=createSwapButton(h,Et);const OpsPlusButton=createOpsPlus(h,Et,opsPlusApi);const OpsEmployeePasswordButton=createEmployeePasswordButton(h,Et,opsPlusApi);function lt({status:l,size:i="md"})');
   const imports=`import {project as opsProject,sourceTeacher as opsSource} from "./timetable/roster.js";
     import {createSwapButton} from "./timetable/SwapButton.js";
-    import {createOpsPlus} from "./timetable/OpsPlus.js";
+    import {createOpsPlus,createEmployeePasswordButton} from "./timetable/OpsPlus.js";
     import {createGateway,clean as opsClean} from "./timetable/gateway.js";
     const opsPlusApi={request:null,credentials:null};
     import {escapeText as opsEscape,escapeFields as opsEscapeFields,setupPrint as opsPrint} from "./timetable/reports.js";`;

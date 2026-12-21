@@ -244,3 +244,21 @@ test('password reset forces change, revokes sessions and keeps a self-reset sess
  assert.equal((await request('credentials',{action:'self',currentPassword:selfReset.body.temporaryPassword,newPassword:'NewPass123'},admin.token)).status,200);
  assert.equal((await request('bootstrap',null,admin.token)).status,200);
 });
+test('manager-set temporary password is accepted, never echoed or audited',async()=>{
+ const {request,enroll,db}=fixture();
+ mutateEmployee(db,'EMP-31',{permissions:{manage_permissions:true}});
+ const target=await enroll('EMP-20');
+ const admin=await enroll('EMP-31');
+ assert.equal((await request('admin/reset-password',{employeeId:'EMP-20',customPassword:'short'},admin.token)).status,400);
+ assert.equal((await request('admin/reset-password',{employeeId:'EMP-20',customPassword:target.username},admin.token)).status,400);
+ const reset=await request('admin/reset-password',{employeeId:'EMP-20',customPassword:'TempPass99'},admin.token);
+ assert.equal(reset.status,200);
+ assert.equal(reset.body.customTemporary,true);
+ assert.equal(reset.body.temporaryPassword,undefined);
+ assert.equal(db.prepare('SELECT must_change FROM ops_auth WHERE employee_id=?').get('EMP-20').must_change,1);
+ assert.equal((await request('bootstrap',null,target.token)).status,401);
+ const relogin=await request('login',{username:target.username,password:'TempPass99'});
+ assert.equal(relogin.status,200);assert.equal(relogin.body.mustChange,true);
+ const audits=db.prepare('SELECT payload FROM audit_logs').all().map(r=>r.payload).join('\n');
+ assert.ok(!audits.includes('TempPass99'));
+});

@@ -110,3 +110,83 @@ test('gateway fails closed when the Worker is not authVersion 2', async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+function fakeStorage() {
+  const map = new Map();
+  return {getItem: (k) => map.get(k) ?? null, setItem: (k, v) => map.set(k, v),
+    removeItem: (k) => map.delete(k), map};
+}
+const EMP = {id: 'EMP-10', name: 'معلم', accountStatus: 'نشط'};
+function gatewayFetch(calls, {mustChange = false} = {}) {
+  return async (url, opts = {}) => {
+    const path = String(url);
+    calls.push(path);
+    const reply = (status, body) => ({ok: status < 300, status, json: async () => body});
+    if (path.endsWith('/api/health')) return reply(200, {ok: true, backend: 'cloudflare-d1', authVersion: 2});
+    if (path.endsWith('/api/login')) return reply(200,
+      {ok: true, token: 'A'.repeat(43), employeeId: EMP.id, expiresAt: Date.now() + 3600000, mustChange: false});
+    if (path.includes('/api/bootstrap')) {
+      if (!/Bearer A{43}/.test(opts.headers?.Authorization || '')) return reply(401, {ok: false});
+      if (mustChange) return reply(403, {ok: false, mustChange: true});
+      return reply(200, {ok: true, state: {employees: [EMP]}});
+    }
+    if (path.endsWith('/api/logout')) return reply(200, {ok: true});
+    if (path.endsWith('/api/credentials')) return reply(200, {ok: true, username: 'emp10'});
+    return reply(404, {ok: false});
+  };
+}
+
+test('session persists across refresh via sessionStorage and clears on logout', async () => {
+  const originalFetch = globalThis.fetch;
+  const storage = fakeStorage();
+  const calls = [];
+  globalThis.fetch = gatewayFetch(calls);
+  try {
+    const first = createGateway('https://example.invalid', storage);
+    assert.equal((await first.login('emp10', 'whatever-pass', [EMP])).ok, true);
+    assert.equal(storage.map.size, 1);
+    assert.ok(![...storage.map.values()].join('').includes('whatever-pass'));
+    // Simulated refresh: a fresh gateway restores without a password.
+    const second = createGateway('https://example.invalid', storage);
+    const restored = await second.restore([EMP]);
+    assert.equal(restored.ok, true);
+    assert.equal(restored.employee.id, EMP.id);
+    second.logout();
+    assert.equal(storage.map.size, 0);
+    const third = createGateway('https://example.invalid', storage);
+    assert.equal((await third.restore([EMP])).ok, false);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('restore fails closed and clears storage for must-change or expired sessions', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    const storage = fakeStorage();
+    storage.setItem('manafeth_ops_session_v1', JSON.stringify(
+      {token: 'A'.repeat(43), employeeId: EMP.id, expiresAt: Date.now() + 3600000}));
+    globalThis.fetch = gatewayFetch([], {mustChange: true});
+    const gated = createGateway('https://example.invalid', storage);
+    assert.equal((await gated.restore([EMP])).ok, false);
+    assert.equal(storage.map.size, 0);
+    storage.setItem('manafeth_ops_session_v1', JSON.stringify(
+      {token: 'A'.repeat(43), employeeId: EMP.id, expiresAt: Date.now() - 1000}));
+    const expired = createGateway('https://example.invalid', storage);
+    assert.equal((await expired.restore([EMP])).ok, false);
+    assert.equal(storage.map.size, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('employee-page password button shows for managers and own row only', async () => {
+  const {createEmployeePasswordButton} = await import('../src/timetable/OpsPlus.js');
+  const manager = {id: 'EMP-02', name: 'مدير', accountStatus: 'نشط',
+    permissions: {manage_permissions: true}};
+  const renderFor = (actor, employee) => {
+    const Button = createEmployeePasswordButton(fakeReact(),
+      () => ({state: {employees: [manager, EMP]}, currentUser: {employeeId: actor.id}}),
+      {request: async () => ({ok: true}), credentials: async () => ({ok: true})});
+    return Button({employee});
+  };
+  assert.ok(texts(renderFor(manager, EMP)).includes('كلمة السر'));
+  assert.ok(texts(renderFor(EMP, EMP)).includes('تغيير كلمة السر'));
+  assert.equal(renderFor(EMP, manager), null);
+});
