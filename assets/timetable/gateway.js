@@ -87,7 +87,7 @@ export function createGateway(base, legacyCheck=null) {
   }
   function saveState(state,updatedBy) {
     const payload=clean(state);
-    delete payload[key];delete payload.timetablePlan;delete payload.taqwiyahSchedule;
+    delete payload[key];delete payload.timetablePlan;delete payload.taqwiyahSchedule;delete payload.weeklyCommitments;
     delete payload.localEvaluations;
     // Account mutations have their own server endpoint. Never echo the account list.
     delete payload.employees;
