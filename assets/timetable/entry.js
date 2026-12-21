@@ -1,4 +1,4 @@
-import {integrate,release} from './integration.js';
+import {integrate,release} from './integration.js?v=2026.12.21-2';
 const root = new URL('../',import.meta.url);
 try {
   const response=await fetch(new URL(release,root),{mode:'same-origin',redirect:'error',credentials:'omit'});
