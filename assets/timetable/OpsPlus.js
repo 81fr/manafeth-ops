@@ -538,3 +538,133 @@ export function createOpsPlus(React, useOps, api) {
               'إغلاق')))));
   };
 }
+
+// Per-employee password button for the employees page: managers
+// (full_admin / manage_permissions, re-checked server-side) reset any
+// employee to a generated or manager-set temporary password shown once;
+// an employee sees the same button on their own row to change their own
+// password with the current one.
+export function createEmployeePasswordButton(React, useOps, api) {
+  const h = React.createElement;
+  return function EmployeePasswordButton({employee}) {
+    const {state, currentUser} = useOps();
+    const dialog = React.useRef(null);
+    const [busy, setBusy] = React.useState(false);
+    const [error, setError] = React.useState('');
+    const [notice, setNotice] = React.useState('');
+    const [mode, setMode] = React.useState('generate');
+    const [custom, setCustom] = React.useState('');
+    const [current, setCurrent] = React.useState('');
+    const [next, setNext] = React.useState('');
+    const [confirmNext, setConfirmNext] = React.useState('');
+    const [temporary, setTemporary] = React.useState(null);
+    const employees = Array.isArray(state?.employees) ? state.employees : [];
+    const actor = employees.find((e) => e.id === currentUser?.employeeId) || currentUser;
+    const manage = opsPlusAccess(actor).manage;
+    const self = employee?.id && employee.id === currentUser?.employeeId;
+    if (!employee?.id || (!manage && !self)) return null;
+
+    function open() {
+      setError(''); setNotice(''); setTemporary(null);
+      setCustom(''); setCurrent(''); setNext(''); setConfirmNext('');
+      setMode(manage ? 'generate' : 'self');
+      dialog.current?.showModal?.();
+    }
+    function close() { if (!busy) { setTemporary(null); dialog.current?.close?.(); } }
+    async function submit() {
+      if (busy) return;
+      setError(''); setNotice('');
+      if (mode === 'custom' && (custom.trim().length < 8 || custom.length > 128)) {
+        setError('الكلمة المؤقتة يجب أن تكون 8 إلى 128 حرفًا.'); return;
+      }
+      if (mode === 'self') {
+        if (!current) { setError('أدخل كلمة المرور الحالية.'); return; }
+        if (next.trim().length < 8 || next.length > 128) {
+          setError('كلمة المرور الجديدة يجب أن تكون 8 إلى 128 حرفًا.'); return;
+        }
+        if (next === current) { setError('الجديدة مطابقة للحالية: اختر كلمة مختلفة.'); return; }
+        if (next !== confirmNext) { setError('تأكيد كلمة المرور غير مطابق.'); return; }
+      }
+      setBusy(true);
+      try {
+        if (mode === 'self') {
+          const result = await api.credentials(
+            {action: 'self', currentPassword: current, newPassword: next});
+          if (!result?.ok) throw new Error(result?.error || 'تعذّر تغيير كلمة المرور.');
+          setCurrent(''); setNext(''); setConfirmNext('');
+          setNotice('تم تغيير كلمة المرور بنجاح.');
+        } else {
+          const result = await api.request('/api/admin/reset-password', {
+            method: 'POST',
+            body: JSON.stringify({employeeId: employee.id,
+              ...(mode === 'custom' ? {customPassword: custom} : {})}),
+          });
+          if (!result?.ok) throw new Error(result?.error || 'تعذّرت إعادة تعيين كلمة المرور.');
+          setCustom('');
+          if (result.temporaryPassword) {
+            setTemporary({username: result.username, password: result.temporaryPassword});
+            setNotice('أُعيد تعيين كلمة المرور. انسخ الكلمة المؤقتة الآن وسلّمها لصاحبها.');
+          } else {
+            setNotice(`تم ضبط الكلمة المؤقتة التي حددتها لـ${employee.name || employee.id} (@${result.username})، وسيغيّرها إجباريًا عند أول دخول.`);
+          }
+        }
+      } catch (err) { setError(err.message || 'تعذر تنفيذ الطلب.'); }
+      finally { setBusy(false); }
+    }
+
+    return h(React.Fragment, null,
+      h('button', {type: 'button', className: 'btn btn-sm btn-secondary', onClick: open,
+        title: manage ? 'إعادة تعيين كلمة سر الموظف' : 'تغيير كلمة السر'},
+        h('span', null, manage ? 'كلمة السر' : 'تغيير كلمة السر')),
+      h('dialog', {ref: dialog, dir: 'rtl', className: 'ts-dialog op-dialog',
+        'aria-label': `كلمة سر ${employee.name || employee.id}`,
+        onCancel: (event) => { if (busy) event.preventDefault(); else setTemporary(null); }},
+        h('div', {className: 'ts-inner'},
+          h('h2', null, manage
+            ? `إعادة تعيين كلمة سر ${employee.name || employee.id}`
+            : 'تغيير كلمة السر'),
+          error && h('p', {role: 'alert', className: 'ts-alert'}, error),
+          notice && h('p', {role: 'status', className: 'ts-ok'}, notice),
+          manage && h('div', {className: 'op-section'},
+            h('p', null, 'إعادة التعيين تُلغي جلسات الموظف الحالية، ويُجبر على تغيير الكلمة المؤقتة عند أول دخول.'),
+            h('label', {className: 'ts-label'},
+              h('input', {type: 'radio', name: `pw-mode-${employee.id}`, checked: mode === 'generate',
+                onChange: () => setMode('generate')}), ' توليد كلمة مؤقتة تلقائيًا'),
+            h('label', {className: 'ts-label'},
+              h('input', {type: 'radio', name: `pw-mode-${employee.id}`, checked: mode === 'custom',
+                onChange: () => setMode('custom')}), ' أضبط كلمة مؤقتة بنفسي'),
+            mode === 'custom' && h('label', {className: 'ts-label'}, 'الكلمة المؤقتة (8 أحرف على الأقل)',
+              h('input', {type: 'text', className: 'form-input', dir: 'ltr', value: custom,
+                autoComplete: 'off', onChange: (e) => setCustom(e.target.value)})),
+            self && h('label', {className: 'ts-label'},
+              h('input', {type: 'radio', name: `pw-mode-${employee.id}`, checked: mode === 'self',
+                onChange: () => setMode('self')}), ' تغيير كلمتي الحالية بنفسي')),
+          mode === 'self' && h('div', {className: 'op-section'},
+            h('label', {className: 'ts-label'}, 'كلمة المرور الحالية',
+              h('input', {type: 'password', className: 'form-input', value: current,
+                autoComplete: 'current-password', onChange: (e) => setCurrent(e.target.value)})),
+            h('label', {className: 'ts-label'}, 'كلمة المرور الجديدة (8 أحرف على الأقل)',
+              h('input', {type: 'password', className: 'form-input', value: next,
+                autoComplete: 'new-password', onChange: (e) => setNext(e.target.value)})),
+            h('label', {className: 'ts-label'}, 'تأكيد كلمة المرور الجديدة',
+              h('input', {type: 'password', className: 'form-input', value: confirmNext,
+                autoComplete: 'new-password', onChange: (e) => setConfirmNext(e.target.value)}))),
+          temporary && h('section', {className: 'ts-preview'},
+            h('strong', null, `الكلمة المؤقتة لـ${employee.name || employee.id} (@${temporary.username})`),
+            h('code', {className: 'op-code', dir: 'ltr'}, temporary.password),
+            h('p', {className: 'ts-alert'},
+              'تُعرض هذه الكلمة مرة واحدة فقط ولن تظهر مجددًا بعد إغلاق النافذة. سيُجبر صاحبها على تغييرها عند أول دخول.'),
+            h('div', {className: 'ts-actions'},
+              h('button', {type: 'button', className: 'btn btn-secondary',
+                onClick: async () => (await copyText(temporary.password))
+                  ? setNotice('نُسخت الكلمة المؤقتة.')
+                  : setError('تعذّر النسخ التلقائي. انسخها يدويًا الآن.')},
+                'نسخ الكلمة المؤقتة'))),
+          h('div', {className: 'ts-actions'},
+            h('button', {type: 'button', className: 'btn btn-primary', disabled: busy,
+              onClick: () => void submit()},
+              busy ? 'جارٍ التنفيذ…' : mode === 'self' ? 'تغيير كلمة المرور' : 'إعادة تعيين كلمة المرور'),
+            h('button', {type: 'button', className: 'btn btn-secondary', disabled: busy,
+              onClick: close}, 'إغلاق')))));
+  };
+}
