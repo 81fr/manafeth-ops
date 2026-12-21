@@ -125,10 +125,10 @@ test('must-change blocks bootstrap until the password is changed',async()=>{
  assert.equal(blocked.status,403);assert.equal(blocked.body.mustChange,true);
  assert.equal((await request('state',{payload:{}},token)).status,403);
  assert.equal((await request('timetable/swap',{a:'EMP-18',b:'EMP-20',revision:0},token)).status,403);
- const next=crypto.randomUUID();
+ const next='Abcd1234'; // exactly 8 characters: the minimum
  assert.equal((await request('credentials',{action:'self',currentPassword:'wrong',newPassword:next},token)).status,403);
  assert.equal((await request('credentials',{action:'self',currentPassword:password,newPassword:password},token)).status,400);
- assert.equal((await request('credentials',{action:'self',currentPassword:password,newPassword:'short'},token)).status,400);
+ assert.equal((await request('credentials',{action:'self',currentPassword:password,newPassword:'Abcd123'},token)).status,400);
  assert.equal((await request('credentials',{action:'self',currentPassword:password,newPassword:next},token)).status,200);
  assert.equal(db.prepare('SELECT must_change FROM ops_auth WHERE employee_id=?').get('EMP-20').must_change,0);
  assert.equal((await request('bootstrap',null,token)).status,200);

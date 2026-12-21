@@ -122,7 +122,7 @@ export async function credentials(db,ctx,body,reply) {
  const username=String(self?(body.newUsername||actor.username):target.username||'').trim().toLowerCase();
  if(!username||username.length>100||/[\s<>\x00-\x1f]/.test(username)||state.employees.some(e=>e.id!==target.id&&e.username?.toLowerCase()===username))return reply(blank(),400);
  const pwd=body.newPassword||'';
- if((!account||pwd)&&(typeof pwd!=='string'||pwd.trim().length<12||pwd.length>128))return reply(blank(),400);
+ if((!account||pwd)&&(typeof pwd!=='string'||pwd.trim().length<8||pwd.length>128))return reply(blank(),400);
  if(self&&pwd&&pwd===body.currentPassword)return reply(blank(),400);
  const row=pwd?await verifier(pwd):account;
  const now=new Date().toISOString(),next={...old,...target,username,updatedAt:now};

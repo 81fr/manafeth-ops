@@ -82,7 +82,7 @@ export function createGateway(base, legacyCheck=null) {
       overlay.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,.72);display:flex;align-items:center;justify-content:center;padding:16px;font-family:inherit';
       overlay.innerHTML=`<div role="dialog" aria-modal="true" aria-label="تغيير كلمة المرور" style="background:#fff;color:#0f172a;border-radius:16px;max-width:420px;width:100%;padding:24px;box-shadow:0 24px 60px rgba(0,0,0,.35)">
         <h2 style="margin:0 0 8px;font-size:1.25rem">تغيير كلمة المرور إجباري</h2>
-        <p style="margin:0 0 16px;line-height:1.7">هذه أول مرة تدخل فيها بكلمة المرور المؤقتة. عيّن كلمة مرور جديدة خاصة بك (12 إلى 128 حرفًا) لتتمكن من استخدام المنصة.</p>
+        <p style="margin:0 0 16px;line-height:1.7">هذه أول مرة تدخل فيها بكلمة المرور المؤقتة. عيّن كلمة مرور جديدة خاصة بك (8 إلى 128 حرفًا) لتتمكن من استخدام المنصة.</p>
         <label style="display:block;margin-bottom:12px">كلمة المرور الجديدة<input data-new type="password" autocomplete="new-password" style="display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:10px;border:1px solid #cbd5e1;border-radius:10px"></label>
         <label style="display:block;margin-bottom:12px">تأكيد كلمة المرور الجديدة<input data-confirm type="password" autocomplete="new-password" style="display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:10px;border:1px solid #cbd5e1;border-radius:10px"></label>
         <p data-error style="color:#b91c1c;min-height:1.4em;margin:0 0 12px"></p>
@@ -94,7 +94,7 @@ export function createGateway(base, legacyCheck=null) {
       input.focus();
       const submit=async()=>{
         const next=input.value;
-        if(next.length<12||next.length>128){error.textContent='استخدم 12 إلى 128 حرفًا لكلمة المرور الجديدة.';return;}
+        if(next.length<8||next.length>128){error.textContent='استخدم 8 إلى 128 حرفًا لكلمة المرور الجديدة.';return;}
         if(next!==confirm.value){error.textContent='كلمة المرور الجديدة وتأكيدها غير متطابقين.';return;}
         if(next===currentPassword){error.textContent='اختر كلمة مرور مختلفة عن المؤقتة.';return;}
         button.disabled=true;error.textContent='';
@@ -131,8 +131,8 @@ export function createGateway(base, legacyCheck=null) {
   }
   async function credentials(data) {
     if (!token || mode!=='secure') return failure('تحديث بيانات الدخول متاح بعد تفعيل خدمة الحسابات الآمنة على الخادم.');
-    if(data.newPassword && (data.newPassword.length<12 || data.newPassword.length>128))
-      return failure('استخدم 12 إلى 128 حرفًا لكلمة المرور الجديدة.');
+    if(data.newPassword && (data.newPassword.length<8 || data.newPassword.length>128))
+      return failure('استخدم 8 إلى 128 حرفًا لكلمة المرور الجديدة.');
     return post('/api/credentials',data);
   }
   async function swap(a,b,revision,user,employees) {

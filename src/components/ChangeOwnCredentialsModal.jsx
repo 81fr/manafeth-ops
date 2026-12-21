@@ -264,7 +264,7 @@ export default function ChangeOwnCredentialsModal({ isOpen, onClose, fromLoginSc
                   type={showPwd ? 'text' : 'password'}
                   className="form-input"
                   style={{ width: '100%', height: 42, paddingRight: 36, fontWeight: 700 }}
-                  placeholder="أدخل كلمة المرور الجديدة (4 خانات على الأقل)"
+                  placeholder="أدخل كلمة المرور الجديدة (8 خانات على الأقل)"
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
                 />
