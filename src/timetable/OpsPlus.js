@@ -1,8 +1,8 @@
-import {OPERATORS, active} from './roster.js?v=2026.12.21-3';
+import {OPERATORS, active} from './roster.js?v=2026.12.21-4';
 import {
   planCover, coverMessage, whatsappText, whatsappLink,
   weeklyReport, reportCsv, arabicDateLabel, periodNameOf,
-} from './opsPlusLogic.js?v=2026.12.21-3';
+} from './opsPlusLogic.js?v=2026.12.21-4';
 
 // Daily-operations dialog (absence cover, follow-up board, password reset,
 // student directory import, weekly reports). Same factory pattern as
