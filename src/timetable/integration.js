@@ -135,12 +135,12 @@ export async function integrate(original,root) {
   replace('children:[e.jsx("div",{style:{display:"flex",gap:4,background:"var(--card-bg)",padding:4,borderRadius:10',
     'children:[e.jsx(OpsHomePasswordButton,{}),e.jsx("div",{style:{display:"flex",gap:4,background:"var(--card-bg)",padding:4,borderRadius:10');
   replace('function lt({status:l,size:i="md"})','const OpsSwapButton=createSwapButton(h,Et);const OpsPlusButton=createOpsPlus(h,Et,opsPlusApi);const OpsEmployeePasswordButton=createEmployeePasswordButton(h,Et,opsPlusApi);const OpsHomePasswordButton=createHomePasswordButton(h,Et,opsPlusApi);const OpsForgotPasswordButton=createForgotPasswordButton(h,opsPlusApi);function lt({status:l,size:i="md"})');
-  const imports=`import {project as opsProject,sourceTeacher as opsSource} from "./timetable/roster.js";
-    import {createSwapButton} from "./timetable/SwapButton.js";
-    import {createOpsPlus,createEmployeePasswordButton,createHomePasswordButton,createForgotPasswordButton} from "./timetable/OpsPlus.js";
-    import {createGateway,clean as opsClean} from "./timetable/gateway.js";
+  const imports=`import {project as opsProject,sourceTeacher as opsSource} from "./timetable/roster.js?v=2026.12.21-2";
+    import {createSwapButton} from "./timetable/SwapButton.js?v=2026.12.21-2";
+    import {createOpsPlus,createEmployeePasswordButton,createHomePasswordButton,createForgotPasswordButton} from "./timetable/OpsPlus.js?v=2026.12.21-2";
+    import {createGateway,clean as opsClean} from "./timetable/gateway.js?v=2026.12.21-2";
     const opsPlusApi={request:null,credentials:null,forgot:null,resetToken:null};
-    import {escapeText as opsEscape,escapeFields as opsEscapeFields,setupPrint as opsPrint} from "./timetable/reports.js";`;
-  return (imports+'\n'+code).replace(/from\s*"\.\/([a-zA-Z0-9_./-]+\.js)"/g,
+    import {escapeText as opsEscape,escapeFields as opsEscapeFields,setupPrint as opsPrint} from "./timetable/reports.js?v=2026.12.21-2";`;
+  return (imports+'\n'+code).replace(/from\s*"\.\/([a-zA-Z0-9_./-]+\.js(?:\?[^"]*)?)"/g,
     (_,path)=>'from '+JSON.stringify(new URL(path,root).href));
 }
