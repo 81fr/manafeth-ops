@@ -2,7 +2,7 @@
 // Everything comes from the same version-pinned site. No roster, accounts, or credentials
 // are included in the adapter. Only the exact known release is accepted.
 export const release = 'index-CX6yVMLq.js';
-export const digest = '8a870e2eac84b6f95036473c7711eb74f61ecc83c03117fad0f6592b12b15d87';
+export const digest = '50739e05fd880e3607cb86e818ac4eb0d10f3c7350031a5b02e535570f699173';
 export async function integrate(original,root) {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256',original));
   if (Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('')!==digest)
@@ -135,12 +135,12 @@ export async function integrate(original,root) {
   replace('children:[e.jsx("div",{style:{display:"flex",gap:4,background:"var(--card-bg)",padding:4,borderRadius:10',
     'children:[e.jsx(OpsHomePasswordButton,{}),e.jsx("div",{style:{display:"flex",gap:4,background:"var(--card-bg)",padding:4,borderRadius:10');
   replace('function lt({status:l,size:i="md"})','const OpsSwapButton=createSwapButton(h,Et);const OpsPlusButton=createOpsPlus(h,Et,opsPlusApi);const OpsEmployeePasswordButton=createEmployeePasswordButton(h,Et,opsPlusApi);const OpsHomePasswordButton=createHomePasswordButton(h,Et,opsPlusApi);const OpsForgotPasswordButton=createForgotPasswordButton(h,opsPlusApi);function lt({status:l,size:i="md"})');
-  const imports=`import {project as opsProject,sourceTeacher as opsSource} from "./timetable/roster.js?v=2026.12.21-2";
-    import {createSwapButton} from "./timetable/SwapButton.js?v=2026.12.21-2";
-    import {createOpsPlus,createEmployeePasswordButton,createHomePasswordButton,createForgotPasswordButton} from "./timetable/OpsPlus.js?v=2026.12.21-2";
-    import {createGateway,clean as opsClean} from "./timetable/gateway.js?v=2026.12.21-2";
+  const imports=`import {project as opsProject,sourceTeacher as opsSource} from "./timetable/roster.js?v=2026.12.21-3";
+    import {createSwapButton} from "./timetable/SwapButton.js?v=2026.12.21-3";
+    import {createOpsPlus,createEmployeePasswordButton,createHomePasswordButton,createForgotPasswordButton} from "./timetable/OpsPlus.js?v=2026.12.21-3";
+    import {createGateway,clean as opsClean} from "./timetable/gateway.js?v=2026.12.21-3";
     const opsPlusApi={request:null,credentials:null,forgot:null,resetToken:null};
-    import {escapeText as opsEscape,escapeFields as opsEscapeFields,setupPrint as opsPrint} from "./timetable/reports.js?v=2026.12.21-2";`;
+    import {escapeText as opsEscape,escapeFields as opsEscapeFields,setupPrint as opsPrint} from "./timetable/reports.js?v=2026.12.21-3";`;
   return (imports+'\n'+code).replace(/from\s*"\.\/([a-zA-Z0-9_./-]+\.js(?:\?[^"]*)?)"/g,
     (_,path)=>'from '+JSON.stringify(new URL(path,root).href));
 }
