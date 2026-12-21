@@ -1,0 +1,11 @@
+import {integrate,release} from './integration.js';
+const root = new URL('../',import.meta.url);
+try {
+  const response=await fetch(new URL(release,root),{mode:'same-origin',redirect:'error',credentials:'omit'});
+  if(!response.ok) throw new Error('release');
+  const source=await integrate(await response.arrayBuffer(),root);
+  const moduleURL=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
+  try { await import(moduleURL); } finally { URL.revokeObjectURL(moduleURL); }
+} catch {
+  document.getElementById('root').textContent='تعذّر تحميل النسخة المعتمدة من المنصة. حدّث الصفحة أو تواصل مع مسؤول النظام.';
+}
