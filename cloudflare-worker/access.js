@@ -1,25 +1,34 @@
-import {randomBytes,createHash,pbkdf2,timingSafeEqual} from 'node:crypto';
-import {Buffer} from 'node:buffer';
 import {active,canSwap,exchange,valid,initialPlan,TERM} from '../src/timetable/roster.js';
 
 const doc='ops_overlay_v1';
-const sha=value=>createHash('sha256').update(value).digest('hex');
+const enc=new TextEncoder();
+const b64url=bytes=>btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+const fromB64url=value=>{try{const b=atob(String(value).replaceAll('-','+').replaceAll('_','/'));return Uint8Array.from(b,c=>c.charCodeAt(0));}catch{return new Uint8Array();}};
+const randomToken=bytes=>b64url(crypto.getRandomValues(new Uint8Array(bytes)));
+async function sha(value){const d=await crypto.subtle.digest('SHA-256',enc.encode(value));return [...new Uint8Array(d)].map(b=>b.toString(16).padStart(2,'0')).join('');}
 const blank=()=>({ok:false,error:'تعذر تنفيذ الطلب.'});
 export function safeguard(obj) {
  return JSON.parse(JSON.stringify(obj,(key,value)=>
    /^(?:__proto__|constructor|prototype|password|newPassword|currentPassword|customPassword|passwordHash|passwordSalt|password_secret|salt|verifier|sessionToken|token|access_token|refresh_token)$/i.test(key)?undefined:value));
 }
-export function derive(value,salt) {
- return new Promise((resolve,reject)=>pbkdf2(value,salt,600000,32,'sha256',(err,b)=>err?reject(err):resolve(b)));
+// Cloudflare Workers (free plan) caps WebCrypto PBKDF2 at 100,000 iterations
+// and 10ms CPU per request; 100k is the platform maximum and fits the budget.
+export const PBKDF2_ITERATIONS=100000;
+export async function derive(value,salt) {
+ const key=await crypto.subtle.importKey('raw',enc.encode(value),'PBKDF2',false,['deriveBits']);
+ const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode(salt),iterations:PBKDF2_ITERATIONS,hash:'SHA-256'},key,256);
+ return new Uint8Array(bits);
 }
 export async function verifier(value) {
- const salt=randomBytes(24).toString('base64url');
- return {salt,verifier:(await derive(value,salt)).toString('base64url')};
+ const salt=randomToken(24);
+ return {salt,verifier:b64url(await derive(value,salt))};
 }
 async function verify(password,row) {
  const bytes=await derive(password,row?.salt||'invalid-username');
- const expected=Buffer.from(row?.verifier||'','base64url');
- return expected.length===bytes.length && timingSafeEqual(bytes,expected);
+ const expected=fromB64url(row?.verifier||'');
+ if(expected.length!==bytes.length)return false;
+ let diff=0;for(let i=0;i<bytes.length;i++)diff|=bytes[i]^expected[i];
+ return diff===0;
 }
 export async function stateRow(db) {
  const row=await db.prepare('SELECT payload, updated_at FROM ops_state WHERE doc_key=?').bind(doc).first();
@@ -37,7 +46,7 @@ export function permitted(actor,key){
  return !!actor && (actor.role==='full_admin'||actor.systemRole==='full_admin'||actor.permissions?.[key]===true);
 }
 export async function attempt(db,tag,max) {
- const now=Date.now(),bucket=sha(tag+'-'+Math.floor(now/600000));
+ const now=Date.now(),bucket=await sha(tag+'-'+Math.floor(now/600000));
  const row=await db.prepare('INSERT INTO ops_attempts(bucket,hits,expires) VALUES(?,1,?) ON CONFLICT(bucket) DO UPDATE SET hits=hits+1 RETURNING hits')
    .bind(bucket,now+600000).first();
  return row?.hits<=max;
@@ -47,30 +56,30 @@ export async function login(db,req,data,reply) {
  if(!user||user.length>100||typeof data.password!=='string'||!data.password||data.password.length>256)return reply(blank(),401);
  const ip=req.headers.get('CF-Connecting-IP')||'unknown';
  if(!await attempt(db,'ip:'+ip,100)||!await attempt(db,'account:'+user,10))return reply(blank(),429);
- const row=await db.prepare('SELECT employee_id,username,version,salt,verifier FROM ops_auth WHERE username=?').bind(user).first();
+ const row=await db.prepare('SELECT employee_id,username,version,salt,verifier,must_change FROM ops_auth WHERE username=?').bind(user).first();
  if(!await verify(data.password,row)) return reply(blank(),401);
  const {state}=await stateRow(db);
  const actor=employee(state,row.employee_id);
  if(!actor||String(actor.username).toLowerCase()!==user)return reply(blank(),401);
- const now=Date.now(),token=randomBytes(32).toString('base64url'),expiresAt=now+4*3600000;
+ const now=Date.now(),token=randomToken(32),expiresAt=now+4*3600000;
  await db.batch([
   db.prepare('DELETE FROM ops_sessions WHERE expires<=?').bind(now),
-  db.prepare('DELETE FROM ops_attempts WHERE expires<=? OR bucket=?').bind(now,sha('account:'+user+'-'+Math.floor(now/600000))),
-  db.prepare('INSERT INTO ops_sessions(digest,employee_id,version,expires) VALUES(?,?,?,?)').bind(sha(token),actor.id,row.version,expiresAt)
+  db.prepare('DELETE FROM ops_attempts WHERE expires<=? OR bucket=?').bind(now,await sha('account:'+user+'-'+Math.floor(now/600000))),
+  db.prepare('INSERT INTO ops_sessions(digest,employee_id,version,expires) VALUES(?,?,?,?)').bind(await sha(token),actor.id,row.version,expiresAt)
  ]);
- return reply({ok:true,token,employeeId:actor.id,expiresAt});
+ return reply({ok:true,token,employeeId:actor.id,expiresAt,mustChange:row.must_change===1});
 }
 export async function authenticate(req,db) {
  const header=/^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.get('Authorization')||'');
  if(!header)return null;
- const digest=sha(header[1]);
- const row=await db.prepare('SELECT a.employee_id, a.username, a.version FROM ops_sessions s JOIN ops_auth a ON a.employee_id=s.employee_id AND s.version=a.version WHERE s.digest=? AND s.expires>?')
+ const digest=await sha(header[1]);
+ const row=await db.prepare('SELECT a.employee_id, a.username, a.version, a.must_change FROM ops_sessions s JOIN ops_auth a ON a.employee_id=s.employee_id AND s.version=a.version WHERE s.digest=? AND s.expires>?')
    .bind(digest,Date.now()).first();
  if(!row)return null;
  const {state,version}=await stateRow(db);
  const actor=employee(state,row.employee_id);
  if(!actor || actor.username?.toLowerCase()!==row.username.toLowerCase())return null;
- return {actor,digest,state,version};
+ return {actor,digest,state,version,mustChange:row.must_change===1};
 }
 export async function getPlan(db,state) {
  const saved=await db.prepare('SELECT plan FROM ops_timetable WHERE term=?').bind(TERM).first();
@@ -114,14 +123,15 @@ export async function credentials(db,ctx,body,reply) {
  if(!username||username.length>100||/[\s<>\x00-\x1f]/.test(username)||state.employees.some(e=>e.id!==target.id&&e.username?.toLowerCase()===username))return reply(blank(),400);
  const pwd=body.newPassword||'';
  if((!account||pwd)&&(typeof pwd!=='string'||pwd.trim().length<12||pwd.length>128))return reply(blank(),400);
+ if(self&&pwd&&pwd===body.currentPassword)return reply(blank(),400);
  const row=pwd?await verifier(pwd):account;
  const now=new Date().toISOString(),next={...old,...target,username,updatedAt:now};
  state.employees=old?state.employees.map(e=>e.id===target.id?next:e):[...state.employees,next];
  const revision=(account?.version||0)+1;
  const statements=[
   db.prepare('UPDATE ops_state SET payload=?,updated_by=?,updated_at=? WHERE doc_key=? AND updated_at=?').bind(JSON.stringify(state),actor.name,now,doc,version),
-  db.prepare(`INSERT INTO ops_auth(employee_id,username,salt,verifier,version)
-    SELECT ?,?,?,?,? WHERE changes()=1 ON CONFLICT(employee_id) DO UPDATE SET username=excluded.username,salt=excluded.salt,verifier=excluded.verifier,version=excluded.version`).bind(target.id,username,row.salt,row.verifier,revision),
+  db.prepare(`INSERT INTO ops_auth(employee_id,username,salt,verifier,version,must_change)
+    SELECT ?,?,?,?,?,? WHERE changes()=1 ON CONFLICT(employee_id) DO UPDATE SET username=excluded.username,salt=excluded.salt,verifier=excluded.verifier,version=excluded.version,must_change=excluded.must_change`).bind(target.id,username,row.salt,row.verifier,revision,self&&pwd?0:(pwd?1:(account?.must_change??1))),
   db.prepare('DELETE FROM ops_sessions WHERE employee_id=? AND digest<>? AND version<? AND EXISTS(SELECT 1 FROM ops_auth WHERE employee_id=? AND version=?)').bind(target.id,digest,revision,target.id,revision)
  ];
  if(self) statements.push(db.prepare('UPDATE ops_sessions SET version=? WHERE digest=? AND EXISTS(SELECT 1 FROM ops_auth WHERE employee_id=? AND version=?)').bind(revision,digest,target.id,revision));

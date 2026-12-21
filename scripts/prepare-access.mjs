@@ -21,7 +21,7 @@ for (const row of rows) {
  const result=await verifier(secret);
  out.push({id:row.id,username:user,temporaryPassword:secret});
  const name=user.replaceAll("'","''");
- batch.push(`INSERT INTO ops_auth (employee_id,username,salt,verifier) VALUES ('${row.id}','${name}','${result.salt}','${result.verifier}');`);
+ batch.push(`INSERT INTO ops_auth (employee_id,username,salt,verifier,must_change) VALUES ('${row.id}','${name}','${result.salt}','${result.verifier}',1);`);
 }
 if (['enrolment.json','init-auth.sql'].some(f=>fs.existsSync(path.join(dir,f))))throw new Error('Do not overwrite an existing enrolment');
 const opts={flag:'wx',mode:0o600};

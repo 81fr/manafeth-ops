@@ -53,6 +53,10 @@ export function createGateway(base, legacyCheck=null) {
       auth=await rawLogin(account,password);
       if (!auth.ok || !auth.token || !auth.employeeId) return failure(auth.error||wrong);
       mode='secure'; token=auth.token;userId=auth.employeeId;sessionEnd=auth.expiresAt;
+      if(auth.mustChange){
+        const changed=await forcedPasswordChange(password);
+        if(!changed.ok){expire();return changed;}
+      }
       first=await bootstrap();
     } else if (legacyCheck && !health.authVersion && health.counts && !sessionStorage.getItem('manafeth_v2_only')) {
       // Temporary cutover for installations still running the old Worker.
@@ -69,6 +73,38 @@ export function createGateway(base, legacyCheck=null) {
     }
     if(mode==='secure') try{sessionStorage.setItem('manafeth_v2_only','1');}catch{}
     return {ok:true,employee,employees:rows,boot:first};
+  }
+  async function forcedPasswordChange(currentPassword) {
+    if(typeof document==='undefined')return failure('يجب تغيير كلمة المرور قبل استخدام المنصة.');
+    return new Promise(resolve=>{
+      const overlay=document.createElement('div');
+      overlay.dir='rtl';overlay.lang='ar';
+      overlay.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,.72);display:flex;align-items:center;justify-content:center;padding:16px;font-family:inherit';
+      overlay.innerHTML=`<div role="dialog" aria-modal="true" aria-label="تغيير كلمة المرور" style="background:#fff;color:#0f172a;border-radius:16px;max-width:420px;width:100%;padding:24px;box-shadow:0 24px 60px rgba(0,0,0,.35)">
+        <h2 style="margin:0 0 8px;font-size:1.25rem">تغيير كلمة المرور إجباري</h2>
+        <p style="margin:0 0 16px;line-height:1.7">هذه أول مرة تدخل فيها بكلمة المرور المؤقتة. عيّن كلمة مرور جديدة خاصة بك (12 إلى 128 حرفًا) لتتمكن من استخدام المنصة.</p>
+        <label style="display:block;margin-bottom:12px">كلمة المرور الجديدة<input data-new type="password" autocomplete="new-password" style="display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:10px;border:1px solid #cbd5e1;border-radius:10px"></label>
+        <label style="display:block;margin-bottom:12px">تأكيد كلمة المرور الجديدة<input data-confirm type="password" autocomplete="new-password" style="display:block;width:100%;box-sizing:border-box;margin-top:6px;padding:10px;border:1px solid #cbd5e1;border-radius:10px"></label>
+        <p data-error style="color:#b91c1c;min-height:1.4em;margin:0 0 12px"></p>
+        <button data-submit type="button" style="width:100%;padding:12px;border:0;border-radius:10px;background:#047857;color:#fff;font-size:1rem;cursor:pointer">حفظ كلمة المرور والدخول</button>
+      </div>`;
+      document.body.appendChild(overlay);
+      const input=overlay.querySelector('[data-new]'),confirm=overlay.querySelector('[data-confirm]'),
+        error=overlay.querySelector('[data-error]'),button=overlay.querySelector('[data-submit]');
+      input.focus();
+      const submit=async()=>{
+        const next=input.value;
+        if(next.length<12||next.length>128){error.textContent='استخدم 12 إلى 128 حرفًا لكلمة المرور الجديدة.';return;}
+        if(next!==confirm.value){error.textContent='كلمة المرور الجديدة وتأكيدها غير متطابقين.';return;}
+        if(next===currentPassword){error.textContent='اختر كلمة مرور مختلفة عن المؤقتة.';return;}
+        button.disabled=true;error.textContent='';
+        const result=await credentials({action:'self',currentPassword,newPassword:next});
+        if(result.ok){overlay.remove();resolve({ok:true});}
+        else{button.disabled=false;error.textContent=result.error||'تعذر تغيير كلمة المرور. أعد المحاولة.';}
+      };
+      button.addEventListener('click',submit);
+      overlay.addEventListener('keydown',e=>{if(e.key==='Enter')submit();});
+    });
   }
   async function rawLogin(username,password) {
     const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),16000);

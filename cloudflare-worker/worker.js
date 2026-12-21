@@ -128,6 +128,8 @@ export default {
       const ctx=await authenticate(request,env.DB);
       if(!ctx)return denied(401);
       const {actor,state}=ctx;
+      if(ctx.mustChange && !(post && (path==='/api/credentials'||path==='/api/logout')))
+        return jsonResponse({ok:false,mustChange:true,error:'يجب تغيير كلمة المرور قبل استخدام المنصة.'},403);
       if(post && path==='/api/logout'){
         await env.DB.prepare('DELETE FROM ops_sessions WHERE digest=?').bind(ctx.digest).run();
         return jsonResponse({ok:true});

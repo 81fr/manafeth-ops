@@ -24,12 +24,12 @@ function fixture(){
   const response=await worker.fetch(req,{DB});
   return {status:response.status,body:await response.json()};
  };
- async function enroll(id) {
+ async function enroll(id,mustChange=0) {
   const password=crypto.randomUUID(), {salt,verifier:v}=await verifier(password);
   const username='test-'+id.toLowerCase();
-  db.prepare('INSERT INTO ops_auth(employee_id,username,salt,verifier) VALUES(?,?,?,?)').run(id,username,salt,v);
+  db.prepare('INSERT INTO ops_auth(employee_id,username,salt,verifier,must_change) VALUES(?,?,?,?,?)').run(id,username,salt,v,mustChange);
   const x=await request('login',{username,password});
-  assert.equal(x.status,200);return {token:x.body.token,username,password};
+  assert.equal(x.status,200);return {token:x.body.token,username,password,mustChange:x.body.mustChange};
  }
  return {db,DB,request,enroll};
 }
@@ -110,4 +110,29 @@ test('account lockout applies to repeated unsuccessful sign-in attempts',async()
  const {attempt}=await import('../cloudflare-worker/access.js');
  for(let i=0;i<3;i++)assert.equal(await attempt(DB,'fixture',3),true);
  assert.equal(await attempt(DB,'fixture',3),false);
+});
+
+test('PBKDF2 stays within the Cloudflare free-plan limit',async()=>{
+ const {PBKDF2_ITERATIONS,derive}=await import('../cloudflare-worker/access.js');
+ assert.equal(PBKDF2_ITERATIONS,100000);
+ assert.equal((await derive('fixture-password','fixture-salt')).length,32);
+});
+test('must-change blocks bootstrap until the password is changed',async()=>{
+ const {request,enroll,db}=fixture();
+ const {token,username,password,mustChange}=await enroll('EMP-20',1);
+ assert.equal(mustChange,true);
+ const blocked=await request('bootstrap',null,token);
+ assert.equal(blocked.status,403);assert.equal(blocked.body.mustChange,true);
+ assert.equal((await request('state',{payload:{}},token)).status,403);
+ assert.equal((await request('timetable/swap',{a:'EMP-18',b:'EMP-20',revision:0},token)).status,403);
+ const next=crypto.randomUUID();
+ assert.equal((await request('credentials',{action:'self',currentPassword:'wrong',newPassword:next},token)).status,403);
+ assert.equal((await request('credentials',{action:'self',currentPassword:password,newPassword:password},token)).status,400);
+ assert.equal((await request('credentials',{action:'self',currentPassword:password,newPassword:'short'},token)).status,400);
+ assert.equal((await request('credentials',{action:'self',currentPassword:password,newPassword:next},token)).status,200);
+ assert.equal(db.prepare('SELECT must_change FROM ops_auth WHERE employee_id=?').get('EMP-20').must_change,0);
+ assert.equal((await request('bootstrap',null,token)).status,200);
+ const relogin=await request('login',{username,password:next});
+ assert.equal(relogin.status,200);assert.equal(relogin.body.mustChange,false);
+ assert.equal((await request('login',{username,password})).status,401);
 });
