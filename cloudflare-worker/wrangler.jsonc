@@ -1,6 +1,9 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "manafeth-ops-api",
+  // Required secrets (set via `wrangler secret put`, never commit values):
+  //   SUPABASE_URL, SUPABASE_ANON_KEY  — session verification (fail-closed)
+  // Optional var: ALLOWED_ORIGINS (comma-separated extra CORS origins)
   "main": "worker.js",
   "compatibility_date": "2026-12-07",
   "observability": {

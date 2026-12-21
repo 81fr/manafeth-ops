@@ -1,19 +1,126 @@
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-  'Access-Control-Max-Age': '86400',
+// Manafeth Ops API (Cloudflare Worker + D1)
+//
+// SECURITY: every /api/* route except GET /api/health requires a valid
+// server-issued session token (Authorization: Bearer <token>). The token is
+// the Supabase session issued by manafeth_issue_session and is verified here
+// server-side via the manafeth_eval_me RPC. Missing/invalid token, or missing
+// SUPABASE_URL / SUPABASE_ANON_KEY secrets, fails closed (401/503).
+// Required Worker secrets/vars:
+//   SUPABASE_URL       e.g. https://<project>.supabase.co
+//   SUPABASE_ANON_KEY  the project's anon (publishable) key
+// Optional:
+//   ALLOWED_ORIGINS    comma-separated extra CORS origins
+
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://81fr.github.io',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:4173',
+  'http://127.0.0.1:4173',
+];
+
+const MAX_BODY_BYTES = {
+  state: 12 * 1024 * 1024,
+  evaluationsBatch: 4 * 1024 * 1024,
+  small: 256 * 1024,
 };
 
-function jsonResponse(data, status = 200) {
+function allowedOrigins(env) {
+  const extra = String(env?.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  return new Set([...DEFAULT_ALLOWED_ORIGINS, ...extra]);
+}
+
+function corsHeaders(request, env) {
+  const origin = request.headers.get('Origin');
+  if (!origin || !allowedOrigins(env).has(origin)) return {};
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Max-Age': '86400',
+    Vary: 'Origin',
+  };
+}
+
+function jsonResponse(request, env, data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
-      ...CORS_HEADERS,
+      'X-Content-Type-Options': 'nosniff',
+      ...corsHeaders(request, env),
     },
   });
+}
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function readJsonBody(request, maxBytes) {
+  const declared = Number(request.headers.get('Content-Length') || 0);
+  if (declared > maxBytes) throw new HttpError(413, 'Request body too large');
+  const text = await request.text();
+  if (new TextEncoder().encode(text).length > maxBytes) {
+    throw new HttpError(413, 'Request body too large');
+  }
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new HttpError(400, 'Invalid JSON body');
+  }
+}
+
+// Passwords must never be stored in, or served from, the operational state.
+function stripSecrets(value) {
+  if (Array.isArray(value)) {
+    for (const item of value) stripSecrets(item);
+  } else if (value && typeof value === 'object') {
+    delete value.customPassword;
+    for (const item of Object.values(value)) stripSecrets(item);
+  }
+  return value;
+}
+
+async function authenticate(request, env) {
+  const header = request.headers.get('Authorization') || '';
+  const match = header.match(/^Bearer\s+(\S+)$/i);
+  const token = match ? match[1] : '';
+  if (!token || token.length < 32 || token.length > 256) {
+    throw new HttpError(401, 'يلزم تسجيل الدخول.');
+  }
+  const supabaseUrl = String(env?.SUPABASE_URL || '').replace(/\/+$/, '');
+  const anonKey = String(env?.SUPABASE_ANON_KEY || '');
+  if (!supabaseUrl || !anonKey) {
+    // Fail closed: without verification config we serve nothing.
+    throw new HttpError(503, 'خدمة التحقق من الجلسة غير مهيأة.');
+  }
+  let res;
+  try {
+    res = await fetch(`${supabaseUrl}/rest/v1/rpc/manafeth_eval_me`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: anonKey,
+        Authorization: `Bearer ${anonKey}`,
+      },
+      body: JSON.stringify({ p_token: token }),
+    });
+  } catch {
+    throw new HttpError(503, 'تعذر التحقق من الجلسة.');
+  }
+  if (!res.ok) throw new HttpError(401, 'انتهت الجلسة أو غير صالحة. يرجى تسجيل الدخول من جديد.');
+  const me = await res.json().catch(() => null);
+  if (!me || !me.employeeId) throw new HttpError(401, 'انتهت الجلسة أو غير صالحة. يرجى تسجيل الدخول من جديد.');
+  return me;
 }
 
 function mergeArrayById(existingArr = [], incomingArr = []) {
@@ -101,7 +208,11 @@ function mergeStatePayload(existingPayload, incomingPayload) {
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+      const origin = request.headers.get('Origin');
+      if (origin && !allowedOrigins(env).has(origin)) {
+        return jsonResponse(request, env, { ok: false, error: 'Origin not allowed' }, 403);
+      }
+      return new Response(null, { status: 204, headers: corsHeaders(request, env) });
     }
 
     const url = new URL(request.url);
@@ -109,24 +220,11 @@ export default {
 
     try {
       if (request.method === 'GET' && path === '/api/health') {
-        const [stCount, evCount, audCount, ntfCount] = await Promise.all([
-          env.DB.prepare('SELECT COUNT(*) AS c FROM ops_state').first(),
-          env.DB.prepare('SELECT COUNT(*) AS c FROM evaluations WHERE is_deleted = 0').first(),
-          env.DB.prepare('SELECT COUNT(*) AS c FROM audit_logs').first(),
-          env.DB.prepare('SELECT COUNT(*) AS c FROM notifications').first(),
-        ]);
-        return jsonResponse({
-          ok: true,
-          backend: 'cloudflare-d1',
-          now: new Date().toISOString(),
-          counts: {
-            states: stCount?.c || 0,
-            evaluations: evCount?.c || 0,
-            auditLogs: audCount?.c || 0,
-            notifications: ntfCount?.c || 0,
-          },
-        });
+        return jsonResponse(request, env, { ok: true, backend: 'cloudflare-d1' });
       }
+
+      // Everything below requires a verified server session.
+      const me = await authenticate(request, env);
 
       if (request.method === 'GET' && path === '/api/bootstrap') {
         const [stRow, evRows, audRows, ntfRows] = await Promise.all([
@@ -175,10 +273,10 @@ export default {
           })
           .filter(Boolean);
 
-        return jsonResponse({
+        return jsonResponse(request, env, {
           ok: true,
           backend: 'cloudflare-d1',
-          state: statePayload,
+          state: statePayload ? stripSecrets(statePayload) : null,
           stateUpdatedAt: stRow?.updated_at || null,
           evaluations,
           auditLogs,
@@ -188,10 +286,10 @@ export default {
       }
 
       if (request.method === 'POST' && path === '/api/state') {
-        const body = await request.json();
+        const body = await readJsonBody(request, MAX_BODY_BYTES.state);
         const incoming = body?.payload;
         if (!incoming || typeof incoming !== 'object') {
-          return jsonResponse({ ok: false, error: 'Missing state payload' }, 400);
+          return jsonResponse(request, env, { ok: false, error: 'Missing state payload' }, 400);
         }
         const nowIso = new Date().toISOString();
         const existingRow = await env.DB.prepare('SELECT payload FROM ops_state WHERE doc_key = ?')
@@ -211,9 +309,13 @@ export default {
           cleanIncoming.localEvaluations = cleanIncoming.localEvaluations.slice(0, 500);
         }
 
+        if (body?.replaceExact && !me.canManage) {
+          return jsonResponse(request, env, { ok: false, error: 'استبدال الحالة كاملة متاح لمدير النظام فقط.' }, 403);
+        }
         const mergedPayload = body?.replaceExact
           ? cleanIncoming
           : mergeStatePayload(existingPayload, cleanIncoming);
+        stripSecrets(mergedPayload);
         mergedPayload._cloudUpdatedAt = nowIso;
 
         await env.DB.prepare(
@@ -224,17 +326,17 @@ export default {
              updated_by = excluded.updated_by,
              updated_at = excluded.updated_at`
         )
-          .bind('ops_overlay_v1', JSON.stringify(mergedPayload), String(body?.updatedBy || 'user'), nowIso)
+          .bind('ops_overlay_v1', JSON.stringify(mergedPayload), String(me.fullName || me.employeeId), nowIso)
           .run();
 
-        return jsonResponse({ ok: true, updatedAt: nowIso });
+        return jsonResponse(request, env, { ok: true, updatedAt: nowIso });
       }
 
       if (request.method === 'POST' && path === '/api/evaluations/batch') {
-        const body = await request.json();
+        const body = await readJsonBody(request, MAX_BODY_BYTES.evaluationsBatch);
         const items = Array.isArray(body?.items) ? body.items : [];
         if (items.length === 0 || items.length > 200) {
-          return jsonResponse({ ok: false, error: 'items must be an array of 1..200 evaluations' }, 400);
+          return jsonResponse(request, env, { ok: false, error: 'items must be an array of 1..200 evaluations' }, 400);
         }
 
         const nowIso = new Date().toISOString();
@@ -262,7 +364,7 @@ export default {
           if (!raw || typeof raw !== 'object') continue;
           const id = String(raw.id || `EVL-${crypto.randomUUID()}`);
           const dedupKey = String(raw.dedupKey || id);
-          const cleanPayload = { ...raw, id, syncStatus: 'synced', updatedAt: raw.updatedAt || nowIso };
+          const cleanPayload = stripSecrets({ ...raw, id, syncStatus: 'synced', updatedAt: raw.updatedAt || nowIso });
           delete cleanPayload._cloudInput;
           savedIds.push(id);
           stmts.push(
@@ -286,7 +388,7 @@ export default {
           await env.DB.batch(stmts);
         }
 
-        return jsonResponse({
+        return jsonResponse(request, env, {
           ok: true,
           savedCount: stmts.length,
           ids: savedIds,
@@ -295,9 +397,9 @@ export default {
       }
 
       if (request.method === 'POST' && (path === '/api/evaluations/delete' || path === '/api/evaluations/restore')) {
-        const body = await request.json();
-        const ids = Array.isArray(body?.ids) ? body.ids.map(String) : [];
-        if (ids.length === 0) return jsonResponse({ ok: true, updatedCount: 0 });
+        const body = await readJsonBody(request, MAX_BODY_BYTES.small);
+        const ids = Array.isArray(body?.ids) ? body.ids.slice(0, 500).map(String) : [];
+        if (ids.length === 0) return jsonResponse(request, env, { ok: true, updatedCount: 0 });
         const isDelete = path.endsWith('/delete');
         const reason = body?.reason ? String(body.reason) : null;
         const nowIso = new Date().toISOString();
@@ -323,46 +425,32 @@ export default {
         if (batchUpdates.length > 0) {
           await env.DB.batch(batchUpdates);
         }
-        return jsonResponse({ ok: true, updatedCount: batchUpdates.length });
+        return jsonResponse(request, env, { ok: true, updatedCount: batchUpdates.length });
       }
 
-      if (request.method === 'POST' && path === '/api/evaluations/purge-test') {
-        const body = await request.json().catch(() => ({}));
-        const marker = String(body?.marker || '');
-        if (!marker.startsWith('E2E_TEST_')) {
-          return jsonResponse({ ok: false, error: 'Marker must start with E2E_TEST_' }, 400);
-        }
-        const res = await env.DB.prepare('DELETE FROM evaluations WHERE payload LIKE ?')
-          .bind(`%${marker}%`)
-          .run();
-        const audRes = await env.DB.prepare('DELETE FROM audit_logs WHERE payload LIKE ?')
-          .bind(`%${marker}%`)
-          .run();
-        return jsonResponse({
-          ok: true,
-          deletedEvaluations: res?.meta?.changes || 0,
-          deletedAudits: audRes?.meta?.changes || 0,
-        });
-      }
 
       if (request.method === 'POST' && path === '/api/audit') {
-        const body = await request.json();
+        const body = await readJsonBody(request, MAX_BODY_BYTES.small);
         const entry = body?.entry;
         if (!entry || !entry.id) {
-          return jsonResponse({ ok: false, error: 'Missing audit entry' }, 400);
+          return jsonResponse(request, env, { ok: false, error: 'Missing audit entry' }, 400);
         }
+        // Stamp the verified identity; client-supplied actor fields are not trusted.
+        entry.actorEmployeeId = me.employeeId;
+        stripSecrets(entry);
         await env.DB.prepare('INSERT OR IGNORE INTO audit_logs (id, timestamp, payload) VALUES (?, ?, ?)')
           .bind(String(entry.id), String(entry.timestamp || new Date().toISOString()), JSON.stringify(entry))
           .run();
-        return jsonResponse({ ok: true });
+        return jsonResponse(request, env, { ok: true });
       }
 
       if (request.method === 'POST' && path === '/api/notifications') {
-        const body = await request.json();
+        const body = await readJsonBody(request, MAX_BODY_BYTES.small);
         const item = body?.notification;
         if (!item || !item.id) {
-          return jsonResponse({ ok: false, error: 'Missing notification item' }, 400);
+          return jsonResponse(request, env, { ok: false, error: 'Missing notification item' }, 400);
         }
+        stripSecrets(item);
         await env.DB.prepare(
           `INSERT INTO notifications (id, created_at, payload)
            VALUES (?, ?, ?)
@@ -370,12 +458,15 @@ export default {
         )
           .bind(String(item.id), String(item.createdAt || new Date().toISOString()), JSON.stringify(item))
           .run();
-        return jsonResponse({ ok: true });
+        return jsonResponse(request, env, { ok: true });
       }
 
-      return jsonResponse({ ok: false, error: 'Not found' }, 404);
+      return jsonResponse(request, env, { ok: false, error: 'Not found' }, 404);
     } catch (err) {
-      return jsonResponse({ ok: false, error: err?.message || 'Internal error' }, 500);
+      if (err instanceof HttpError) {
+        return jsonResponse(request, env, { ok: false, error: err.message }, err.status);
+      }
+      return jsonResponse(request, env, { ok: false, error: 'Internal error' }, 500);
     }
   },
 };

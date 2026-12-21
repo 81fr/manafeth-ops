@@ -931,10 +931,10 @@ export default function EvaluationsView({ onOpenEvaluationModal, onOpenDetailMod
                       )}
 
                       {/* Attachment URL if available */}
-                      {ev.attachmentUrl && (
+                      {ev.attachmentUrl && /^https:\/\//i.test(ev.attachmentUrl.trim()) && (
                         <div style={{ marginTop: 4 }}>
                           <a
-                            href={ev.attachmentUrl}
+                            href={ev.attachmentUrl.trim()}
                             target="_blank"
                             rel="noreferrer"
                             className="btn btn-sm btn-secondary"

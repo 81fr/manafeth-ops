@@ -56,6 +56,18 @@ function safeLoadStorage(key, fallback = null) {
   }
 }
 
+// Passwords live only as bcrypt hashes in Supabase. Any legacy plaintext
+// copy inside the operational state is stripped before it is stored/synced.
+function stripCustomPasswords(value) {
+  if (Array.isArray(value)) {
+    for (const item of value) stripCustomPasswords(item);
+  } else if (value && typeof value === 'object') {
+    delete value.customPassword;
+    for (const item of Object.values(value)) stripCustomPasswords(item);
+  }
+  return value;
+}
+
 function safeSaveStorage(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
@@ -290,83 +302,11 @@ function loadLocalOverlay() {
 
 const OPERATIONAL_FILES_VERSION = '2026-11-12-v6';
 
-const DEFAULT_FIELD_VISIT_EVALUATORS = [
-  {
-    id: 'FV-EVAL-1',
-    employeeId: 'EMP-37',
-    name: 'عبد الرزاق محمد العنزي',
-    role: 'مدير',
-    roleLabel: 'مدير نادي تراؤف للبنين',
-    dept: 'الإدارة',
-    departmentId: null,
-    scope: 'all',
-    active: true,
-  },
-  {
-    id: 'FV-EVAL-2',
-    employeeId: 'EMP-38',
-    name: 'فيصل كساب العتيبي',
-    role: 'رئيس',
-    roleLabel: 'رئيس قسم البناء التربوي',
-    dept: 'بناء تربوي',
-    departmentId: 'dept_tarbawi',
-    scope: 'all',
-    active: true,
-  },
-  {
-    id: 'FV-EVAL-3',
-    employeeId: 'EMP-12',
-    name: 'سعد عوض حامد المطيري',
-    role: 'رئيس',
-    roleLabel: 'رئيس قسم الدعم العلمي',
-    dept: 'دعم علمي',
-    departmentId: 'dept_elmi',
-    scope: 'all',
-    active: true,
-  },
-  {
-    id: 'FV-EVAL-4',
-    employeeId: 'EMP-20',
-    name: 'فهد زامل حميد العنزي',
-    role: 'رئيس',
-    roleLabel: 'رئيس قسم المساندة والتحفيز',
-    dept: 'مساندة وتحفيز',
-    departmentId: 'dept_musanadah',
-    scope: 'all',
-    active: true,
-  },
-  {
-    id: 'FV-EVAL-5',
-    employeeId: 'EMP-34',
-    name: 'مشهور محمد عبيد العنزي',
-    role: 'رئيس',
-    roleLabel: 'رئيس قسم تنمية المواهب',
-    dept: 'تنمية مواهب',
-    departmentId: 'dept_mawahib',
-    scope: 'all',
-    active: true,
-  },
-];
+// Field-visit evaluators/claims come from the authenticated cloud state;
+// they are intentionally not hard-coded in the public bundle.
+const DEFAULT_FIELD_VISIT_EVALUATORS = [];
 
-const DEFAULT_FIELD_VISIT_CLAIMS = {
-  'سلطان قيصوم عتيق الشمري': ['سعد عوض حامد المطيري'],
-  'عبدالله فلاح سعود الحربي': ['سعد عوض حامد المطيري'],
-  'فلاح علي بنيان الحربي': ['مشهور محمد عبيد العنزي'],
-  'خليفة صالح مجهول الشمري': ['فيصل كساب العتيبي'],
-  'صالح غانم عبدالله العتيبي': ['فيصل كساب العتيبي', 'عبد الرزاق محمد العنزي'],
-  'رائد مسير علي الشمري': ['عبد الرزاق محمد العنزي'],
-  'يوسف عبيد عيد العنزي': ['فهد زامل حميد العنزي'],
-  'محمد عواد رمضان البذالي': ['سعد عوض حامد المطيري'],
-  'إبراهيم حمود محمد الشمري': ['سعد عوض حامد المطيري'],
-  'ناصر حطاب خلف المطيري': ['فيصل كساب العتيبي'],
-  'سلطان سعود عطيه الشمري': ['فيصل كساب العتيبي'],
-  'عبدالله حباس خابور العنزي': ['فيصل كساب العتيبي'],
-  'عبدالعزيز إبراهيم عبدالعزيز السويلم': ['فيصل كساب العتيبي'],
-  'وليد سعد عطيه الشمري': ['سعد عوض حامد المطيري'],
-  'محمد نومان كعيور الشمري': ['عبد الرزاق محمد العنزي'],
-  'راشد زعل مرشد الحربي': ['عبد الرزاق محمد العنزي'],
-  'علي سالم شلاش الشمري': ['سعد عوض حامد المطيري'],
-};
+const DEFAULT_FIELD_VISIT_CLAIMS = {};
 
 function sanitizeEmployeeAndDeptNames(ov) {
   if (!ov || typeof ov !== 'object') return ov;
@@ -416,7 +356,7 @@ function sanitizeEmployeeAndDeptNames(ov) {
       }
       return ev;
     });
-  } else {
+  } else if (!Array.isArray(ov.fieldVisitEvaluators)) {
     ov.fieldVisitEvaluators = DEFAULT_FIELD_VISIT_EVALUATORS;
   }
   if (ov.fieldVisitClaims && typeof ov.fieldVisitClaims === 'object') {
@@ -429,7 +369,7 @@ function sanitizeEmployeeAndDeptNames(ov) {
       cleanedClaims[cleanKey] = [...new Set(cleanArr)];
     }
     ov.fieldVisitClaims = cleanedClaims;
-  } else {
+  } else if (!ov.fieldVisitClaims || typeof ov.fieldVisitClaims !== 'object') {
     ov.fieldVisitClaims = DEFAULT_FIELD_VISIT_CLAIMS;
   }
   if (Array.isArray(ov.fieldVisits)) {
@@ -446,17 +386,19 @@ function sanitizeEmployeeAndDeptNames(ov) {
 
 function migrateOverlayToV5(ov) {
   if (!ov || typeof ov !== 'object') return buildDefaultOverlay();
-  const next = { ...ov };
+  const next = stripCustomPasswords({ ...ov });
   if (next.operationalFilesVersion !== OPERATIONAL_FILES_VERSION) {
-    next.periods = masterSeed.periods;
-    next.weeklyCommitments = masterSeed.weeklyCommitments;
-    next.supervisionDuties = masterSeed.supervisionDuties;
-    next.supervisionInstructions = masterSeed.supervisionInstructions;
-    next.supervisionCriteria = masterSeed.supervisionCriteria;
-    next.supervisionLeaders = masterSeed.supervisionLeaders;
-    next.supervisionSportsByStage = masterSeed.supervisionSportsByStage;
-    next.supervisionByLeaderAndPeriod = masterSeed.supervisionByLeaderAndPeriod;
-    next.dataDiscrepancies = masterSeed.dataDiscrepancies;
+    // The public seed no longer carries operational/personnel data, so only
+    // fill gaps from it; never overwrite existing (cloud) data with empties.
+    if (!Array.isArray(next.periods) || next.periods.length === 0) next.periods = masterSeed.periods;
+    if (!Array.isArray(next.weeklyCommitments) || next.weeklyCommitments.length === 0) next.weeklyCommitments = masterSeed.weeklyCommitments;
+    if (!Array.isArray(next.supervisionDuties) || next.supervisionDuties.length === 0) next.supervisionDuties = masterSeed.supervisionDuties;
+    if (!Array.isArray(next.supervisionInstructions) || next.supervisionInstructions.length === 0) next.supervisionInstructions = masterSeed.supervisionInstructions;
+    if (!Array.isArray(next.supervisionCriteria) || next.supervisionCriteria.length === 0) next.supervisionCriteria = masterSeed.supervisionCriteria;
+    if (!Array.isArray(next.supervisionLeaders) || next.supervisionLeaders.length === 0) next.supervisionLeaders = masterSeed.supervisionLeaders;
+    if (!next.supervisionSportsByStage || Object.keys(next.supervisionSportsByStage).length === 0) next.supervisionSportsByStage = masterSeed.supervisionSportsByStage;
+    if (!next.supervisionByLeaderAndPeriod || Object.keys(next.supervisionByLeaderAndPeriod).length === 0) next.supervisionByLeaderAndPeriod = masterSeed.supervisionByLeaderAndPeriod;
+    if (!Array.isArray(next.dataDiscrepancies) || next.dataDiscrepancies.length === 0) next.dataDiscrepancies = masterSeed.dataDiscrepancies;
     next.operationalFilesVersion = OPERATIONAL_FILES_VERSION;
   }
   if (!Array.isArray(next.localEvaluations)) {
@@ -685,6 +627,12 @@ export function OpsProvider({ children }) {
 
   // Cloud Initial Load, Fast Background Sync (Cloudflare D1 Primary + Optional Supabase Fallback)
   useEffect(() => {
+    // Cloud state is fetched only after login: the Worker (and, after the
+    // RLS lockdown, Supabase) reject unauthenticated reads.
+    if (!sessionToken) {
+      setCloudStatus('local');
+      return;
+    }
     if (!isCloudApiEnabled && !supabase) return;
     let mounted = true;
 
@@ -751,7 +699,7 @@ export function OpsProvider({ children }) {
             setTimeout(() => {
               isSyncingFromCloud.current = false;
             }, 80);
-          } else {
+          } else if ((loadLocalOverlay()?.employees || []).some((e) => e && e.username)) {
             const currentOv = loadLocalOverlay() || overlay;
             const initRes = await saveCloudState(currentOv, 'system_init_cf_d1');
             if (initRes?.ok) {
@@ -915,10 +863,10 @@ export function OpsProvider({ children }) {
           setTimeout(() => {
             isSyncingFromCloud.current = false;
           }, 120);
-        } else {
+        } else if ((overlay.employees || []).some((e) => e && e.username)) {
           const upRes = await supabase.from('manafeth_ops_state').upsert({
             doc_key: 'ops_overlay_v1',
-            payload: overlay,
+            payload: stripCustomPasswords(overlay),
             updated_by: 'system_init_v2',
             updated_at: new Date().toISOString(),
           });
@@ -1084,17 +1032,23 @@ export function OpsProvider({ children }) {
       if (channel && supabase) supabase.removeChannel(channel);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [sessionToken]);
 
   // Push overlay to Cloud (Cloudflare D1 primary / Supabase fallback) + IMMEDIATE synchronous local persistence
   const commitOverlay = useCallback((updater, actorName = 'مستخدم النظام') => {
     setOverlay((prev) => {
       const rawNext = typeof updater === 'function' ? updater(prev) : updater;
       const nowIso = new Date().toISOString();
-      const next = { ...rawNext, _localUpdatedAt: nowIso };
+      const next = stripCustomPasswords({ ...rawNext, _localUpdatedAt: nowIso });
+      // Only push state once the real (cloud) roster is loaded: the public
+      // seed roster has no usernames/roles and must never overwrite it.
+      const roster = Array.isArray(next.employees) ? next.employees : [];
+      const hasRealRoster =
+        roster.length > 0 &&
+        roster.filter((e) => e && e.username && (e.role || e.systemRole)).length >= Math.ceil(roster.length / 2);
       safeSaveStorage(LOCAL_STORAGE_KEY, next);
 
-      if (isCloudApiEnabled && !isSyncingFromCloud.current) {
+      if (isCloudApiEnabled && hasRealRoster && !isSyncingFromCloud.current) {
         saveCloudState(next, actorName).then((res) => {
           if (res?.ok) {
             cloudOfflineUntilRef.current = 0;
@@ -1112,7 +1066,7 @@ export function OpsProvider({ children }) {
             setSyncError(res?.error || 'تعذر حفظ التحديث في السحابة');
           }
         });
-      } else if (supabase && !isSyncingFromCloud.current && Date.now() >= cloudOfflineUntilRef.current) {
+      } else if (supabase && hasRealRoster && !isSyncingFromCloud.current && Date.now() >= cloudOfflineUntilRef.current) {
         try {
           supabase
             .from('manafeth_ops_state')
@@ -1340,16 +1294,22 @@ export function OpsProvider({ children }) {
 
   // Reactive Current User Session: Auto-updates whenever employee record, permissions, or org structure changes (Req #12 & #51)
   const currentUser = useMemo(() => {
-    if (!rawSessionUser) return null;
+    // A locally stored user object alone is not authentication: a
+    // server-issued session token must be present.
+    if (!rawSessionUser || !sessionToken) return null;
     const emp = fullState.employees.find(
       (e) =>
         e.id === rawSessionUser.employeeId ||
         (rawSessionUser.username && (e.username || '').toLowerCase() === rawSessionUser.username.toLowerCase())
     );
-    if (!emp) return null;
+    if (!emp) {
+      // Authenticated on the server; the full employee record arrives with
+      // the cloud state right after login.
+      return rawSessionUser.employeeId ? rawSessionUser : null;
+    }
     if (emp.accountStatus === 'غير نشط') return null;
     return buildUserSessionFromEmployeeRecord(emp, fullState);
-  }, [rawSessionUser, fullState]);
+  }, [rawSessionUser, sessionToken, fullState]);
 
   useEffect(() => {
     if (rawSessionUser && !currentUser) {
@@ -1379,90 +1339,49 @@ export function OpsProvider({ children }) {
       if (!cleanUsername || !password) {
         return { ok: false, error: 'يرجى إدخال اسم المستخدم وكلمة المرور.' };
       }
-
-      const localMatchEmp = fullState.employees.find(
-        (e) => (e.username || '').toLowerCase() === cleanUsername
-      );
-      const expectedLocalPwd = localMatchEmp
-        ? localMatchEmp.customPassword || (cleanUsername === 'admin' ? 'Admin@2026' : 'Traof@2026')
-        : cleanUsername === 'admin'
-        ? 'Admin@2026'
-        : 'Traof@2026';
-      const isLocalCredentialsValid = Boolean(localMatchEmp && password === expectedLocalPwd);
-
-      let verifiedEmpId = isLocalCredentialsValid ? localMatchEmp.id : null;
-
-      if (supabase) {
-        try {
-          const [loginRes, sessRes] = await Promise.all([
-            supabase.rpc('manafeth_verify_login', {
-              p_username: cleanUsername,
-              p_password: password,
-            }),
-            supabase.rpc('manafeth_issue_session', {
-              p_username: cleanUsername,
-              p_password: password,
-            }),
-          ]);
-
-          if (loginRes.data && !loginRes.error) {
-            if (loginRes.data.ok && loginRes.data.employeeId) {
-              verifiedEmpId = loginRes.data.employeeId;
-            } else if (!isLocalCredentialsValid) {
-              return {
-                ok: false,
-                error: loginRes.data.message || loginRes.data.error || 'اسم المستخدم أو كلمة المرور غير صحيحة.',
-              };
-            } else if (isLocalCredentialsValid && localMatchEmp) {
-              // Sync updated local username/password to Supabase
-              supabase
-                .rpc('manafeth_upsert_account', {
-                  p_employee_id: localMatchEmp.id,
-                  p_username: cleanUsername,
-                  p_password: password,
-                  p_status: localMatchEmp.accountStatus || 'نشط',
-                  p_actor: localMatchEmp.name,
-                })
-                .then(() => {});
-            }
-          } else if (loginRes.error) {
-            console.warn('Auth RPC fallback warning:', loginRes.error.message);
-          }
-
-          if (sessRes.data && !sessRes.error && sessRes.data.ok && sessRes.data.token) {
-            setSessionToken(sessRes.data.token);
-            try {
-              localStorage.setItem(SESSION_TOKEN_KEY, sessRes.data.token);
-            } catch {}
-          }
-        } catch (err) {
-          console.warn('Network offline login fallback:', err.message);
-        }
+      // Server verification is the ONLY login path. There is no local or
+      // offline fallback and no default password.
+      if (!supabase) {
+        return { ok: false, error: 'خدمة تسجيل الدخول غير مهيأة. يرجى مراجعة مدير النظام.' };
       }
 
-      const emp = fullState.employees.find((e) =>
-        verifiedEmpId ? e.id === verifiedEmpId : (e.username || '').toLowerCase() === cleanUsername
-      );
-
-      if (!emp) {
-        return { ok: false, error: 'اسم المستخدم أو كلمة المرور غير صحيحة.' };
+      let sessRes;
+      try {
+        sessRes = await supabase.rpc('manafeth_issue_session', {
+          p_username: cleanUsername,
+          p_password: password,
+        });
+      } catch (err) {
+        return { ok: false, error: 'تعذر الاتصال بخادم تسجيل الدخول. تحقق من الاتصال وحاول مرة أخرى.' };
       }
+      if (sessRes.error || !sessRes.data?.ok || !sessRes.data?.token || !sessRes.data?.employeeId) {
+        return {
+          ok: false,
+          error: sessRes.data?.message || 'اسم المستخدم أو كلمة المرور غير صحيحة.',
+        };
+      }
+
+      const verifiedEmpId = sessRes.data.employeeId;
+      const token = sessRes.data.token;
+      setSessionToken(token);
+      try {
+        localStorage.setItem(SESSION_TOKEN_KEY, token);
+      } catch {}
+
+      const emp =
+        fullState.employees.find((e) => e.id === verifiedEmpId) ||
+        // Full record (role/permissions) arrives with the authenticated
+        // cloud state; until then the session carries identity only.
+        { id: verifiedEmpId, username: sessRes.data.username || cleanUsername, name: sessRes.data.username || cleanUsername };
 
       if (emp.accountStatus === 'غير نشط') {
+        setSessionToken(null);
+        try { localStorage.removeItem(SESSION_TOKEN_KEY); } catch {}
         return { ok: false, error: 'هذا الحساب غير نشط حاليًا. يرجى مراجعة مدير النظام.' };
-      }
-
-      // Offline fallback check if RPC could not be reached
-      if (!verifiedEmpId) {
-        const expectedOfflinePwd = emp.customPassword || (cleanUsername === 'admin' ? 'Admin@2026' : 'Traof@2026');
-        if (password !== expectedOfflinePwd) {
-          return { ok: false, error: 'اسم المستخدم أو كلمة المرور غير صحيحة.' };
-        }
       }
 
       const sessionObj = buildUserSessionFromEmployeeRecord(emp, fullState);
       setRawSessionUser(sessionObj);
-      // Reload any persisted local evaluations on login so nothing is ever lost between sessions
       setEvaluations((prev) => {
         const storedEvals = safeLoadStorage(EVALUATIONS_STORAGE_KEY, []);
         const ovEvals = Array.isArray(overlay?.localEvaluations) ? overlay.localEvaluations : [];
@@ -2572,27 +2491,38 @@ export function OpsProvider({ children }) {
         isOpinionGiver: Boolean(mergedPermissions.give_opinion),
         isApprover: Boolean(mergedPermissions.approve_exception),
         assignedScopes: payload.assignedScopes || existingEmp?.assignedScopes || [],
-        customPassword: payload.newPassword
-          ? String(payload.newPassword).trim()
-          : existingEmp?.customPassword || (cleanUsername === 'admin' ? 'Admin@2026' : 'Traof@2026'),
         sourceFiles: existingEmp?.sourceFiles || ['إعدادات الموظفين والحسابات v2.0'],
         updatedAt: nowIso,
       };
 
-      // Sync credentials to Supabase secure accounts table
-      if (supabase) {
-        const pwdToSet = payload.newPassword ? String(payload.newPassword).trim() : !existingEmp ? 'Traof@2026' : null;
-        try {
-          await supabase.rpc('manafeth_upsert_account', {
-            p_employee_id: empRecord.id,
-            p_username: cleanUsername,
-            p_password: pwdToSet,
-            p_status: empRecord.accountStatus,
-            p_actor: actorName,
-          });
-        } catch (err) {
-          console.warn('Supabase account sync fallback:', err.message);
+      // Credentials live only in Supabase (bcrypt). Creating an account
+      // requires an explicit password; there is no default password, and a
+      // failed server write aborts the local change too (fail-closed).
+      delete empRecord.customPassword;
+      if (!supabase || !sessionToken) {
+        return { ok: false, error: 'إدارة الحسابات تتطلب جلسة خادم صالحة. سجّل الدخول من جديد.' };
+      }
+      const pwdToSet = payload.newPassword ? String(payload.newPassword).trim() : null;
+      if (!existingEmp && !pwdToSet) {
+        return { ok: false, error: 'يلزم تعيين كلمة مرور صريحة عند إنشاء حساب جديد.' };
+      }
+      if (pwdToSet && pwdToSet.length < 8) {
+        return { ok: false, error: 'كلمة المرور يجب أن تكون 8 أحرف على الأقل.' };
+      }
+      try {
+        const { data, error } = await supabase.rpc('manafeth_upsert_account', {
+          p_employee_id: empRecord.id,
+          p_username: cleanUsername,
+          p_password: pwdToSet,
+          p_status: empRecord.accountStatus,
+          p_actor: actorName,
+          p_token: sessionToken,
+        });
+        if (error || !data?.ok) {
+          return { ok: false, error: data?.message || error?.message || 'تعذر حفظ الحساب على الخادم.' };
         }
+      } catch (err) {
+        return { ok: false, error: 'تعذر الاتصال بخادم الحسابات. لم يتم حفظ أي تغيير.' };
       }
 
       commitOverlay((prev) => {
@@ -2664,7 +2594,7 @@ export function OpsProvider({ children }) {
 
       return { ok: true, employee: empRecord };
     },
-    [currentUser, fullState.employees, fullState.departments, commitOverlay, appendAudit]
+    [currentUser, sessionToken, fullState.employees, fullState.departments, commitOverlay, appendAudit]
   );
 
   // =========================================================================
@@ -2673,30 +2603,48 @@ export function OpsProvider({ children }) {
   const updateOwnCredentials = useCallback(
     async ({ employeeId, currentUsername, currentPassword, newUsername, newPassword }) => {
       const nowIso = new Date().toISOString();
-      const targetEmp = fullState.employees.find((e) => {
-        if (employeeId && e.id === employeeId) return true;
-        if (currentUser?.employeeId && !currentUsername && e.id === currentUser.employeeId) return true;
-        if (currentUsername && (e.username || '').toLowerCase() === String(currentUsername).trim().toLowerCase()) return true;
-        return false;
-      });
-
-      if (!targetEmp) {
-        return { ok: false, error: 'تعذر العثور على حساب الموظف المطلوب.' };
+      // Verify the current password on the server; it is never stored or
+      // compared in the client. From the login screen (no session yet) a
+      // short-lived session is issued for this change and revoked after.
+      if (!supabase) {
+        return { ok: false, error: 'خدمة الحسابات غير مهيأة. يرجى مراجعة مدير النظام.' };
       }
-
-      const oldUsername = (targetEmp.username || '').toLowerCase();
-      const expectedCurrentPwd =
-        targetEmp.customPassword || (oldUsername === 'admin' ? 'Admin@2026' : 'Traof@2026');
-
-      if (!currentPassword || String(currentPassword) !== String(expectedCurrentPwd)) {
+      const loginUsername = String(currentUsername || currentUser?.username || '').trim().toLowerCase();
+      if (!loginUsername || !currentPassword) {
         return { ok: false, error: 'كلمة المرور الحالية غير صحيحة.' };
       }
+      let tokenToUse = sessionToken;
+      let issuedToken = null;
+      let verifiedEmpId = employeeId || currentUser?.employeeId || null;
+      try {
+        const { data, error } = await supabase.rpc('manafeth_issue_session', {
+          p_username: loginUsername,
+          p_password: String(currentPassword),
+        });
+        if (error || !data?.ok || !data?.token) {
+          return { ok: false, error: data?.message || 'كلمة المرور الحالية غير صحيحة.' };
+        }
+        verifiedEmpId = data.employeeId;
+        if (!tokenToUse) {
+          tokenToUse = data.token;
+          issuedToken = data.token;
+        }
+      } catch {
+        return { ok: false, error: 'تعذر التحقق من كلمة المرور الحالية على الخادم.' };
+      }
+      const revokeIssued = () => {
+        if (issuedToken) supabase.rpc('manafeth_revoke_session', { p_token: issuedToken }).then(() => {}, () => {});
+      };
+      const targetEmp =
+        fullState.employees.find((e) => e.id === verifiedEmpId) ||
+        { id: verifiedEmpId, username: loginUsername, name: loginUsername, accountStatus: 'نشط' };
+      const oldUsername = loginUsername;
 
       const cleanNewUsername = String(newUsername || targetEmp.username || '')
         .trim()
         .toLowerCase();
       if (!cleanNewUsername || cleanNewUsername.length < 2) {
-        return { ok: false, error: 'يرجى إدخال اسم مستخدم صالح (حرفين على الأقل).' };
+        revokeIssued(); return { ok: false, error: 'يرجى إدخال اسم مستخدم صالح (حرفين على الأقل).' };
       }
 
       // Check duplicate username across other employees
@@ -2704,37 +2652,34 @@ export function OpsProvider({ children }) {
         (e) => e.id !== targetEmp.id && (e.username || '').toLowerCase() === cleanNewUsername
       );
       if (dupEmp) {
-        return {
+        revokeIssued(); return {
           ok: false,
           error: `اسم المستخدم (${cleanNewUsername}) مستخدم بالفعل للموظف «${dupEmp.name}». يرجى اختيار اسم مستخدم آخر.`,
         };
       }
 
-      const cleanNewPwd = newPassword && String(newPassword).trim() ? String(newPassword).trim() : expectedCurrentPwd;
-      if (cleanNewPwd.length < 4) {
-        return { ok: false, error: 'كلمة المرور الجديدة يجب أن تكون 4 أحرف أو أرقام على الأقل.' };
+      const cleanNewPwd = newPassword && String(newPassword).trim() ? String(newPassword).trim() : null;
+      if (cleanNewPwd && cleanNewPwd.length < 8) {
+        revokeIssued(); return { ok: false, error: 'كلمة المرور الجديدة يجب أن تكون 8 أحرف على الأقل.' };
       }
 
-      const updatedEmp = {
-        ...targetEmp,
-        username: cleanNewUsername,
-        customPassword: cleanNewPwd,
-        passwordUpdatedAt: nowIso,
-        updatedAt: nowIso,
-      };
+      const updatedEmp = { ...targetEmp, username: cleanNewUsername, passwordUpdatedAt: nowIso, updatedAt: nowIso };
+      delete updatedEmp.customPassword;
 
-      if (supabase) {
-        try {
-          await supabase.rpc('manafeth_upsert_account', {
-            p_employee_id: updatedEmp.id,
-            p_username: cleanNewUsername,
-            p_password: cleanNewPwd,
-            p_status: updatedEmp.accountStatus || 'نشط',
-            p_actor: updatedEmp.name,
-          });
-        } catch (err) {
-          console.warn('Self credentials sync fallback:', err.message);
+      try {
+        const { data, error } = await supabase.rpc('manafeth_upsert_account', {
+          p_employee_id: updatedEmp.id,
+          p_username: cleanNewUsername,
+          p_password: cleanNewPwd,
+          p_status: updatedEmp.accountStatus || 'نشط',
+          p_actor: updatedEmp.name,
+          p_token: tokenToUse,
+        });
+        if (error || !data?.ok) {
+          revokeIssued(); return { ok: false, error: data?.message || error?.message || 'تعذر تحديث بيانات الدخول على الخادم.' };
         }
+      } catch {
+        revokeIssued(); return { ok: false, error: 'تعذر الاتصال بخادم الحسابات. لم يتم حفظ أي تغيير.' };
       }
 
       commitOverlay((prev) => ({
@@ -2767,9 +2712,10 @@ export function OpsProvider({ children }) {
         newValue: { username: cleanNewUsername, passwordUpdated: Boolean(newPassword) },
       });
 
+      revokeIssued();
       return { ok: true, employee: updatedEmp };
     },
-    [fullState, currentUser, commitOverlay, appendAudit]
+    [fullState, currentUser, sessionToken, commitOverlay, appendAudit]
   );
 
   const bulkUpdateEmployeeCredentialsFromImport = useCallback(
@@ -2777,56 +2723,53 @@ export function OpsProvider({ children }) {
       if (!Array.isArray(importedRows) || importedRows.length === 0) {
         return { ok: false, error: 'الملف المرفوع لا يحتوي على بيانات صالحة.' };
       }
+      if (!supabase || !sessionToken) {
+        return { ok: false, error: 'استيراد بيانات الدخول يتطلب جلسة خادم صالحة. سجّل الدخول من جديد.' };
+      }
       const actorName = currentUser?.name || 'مدير النظام';
       const nowIso = new Date().toISOString();
-      let updatedCount = 0;
+      const updates = new Map();
+      let failedCount = 0;
 
-      const nextEmployees = fullState.employees.map((emp) => {
+      for (const emp of fullState.employees) {
         const cleanEmpName = String(emp.name || '').trim();
         const matchRow = importedRows.find((r) => {
           const rId = String(r['الرقم الوظيفي'] || r.id || '').trim();
           const rName = String(r['اسم الموظف'] || r.name || '').trim();
           return (rId && rId === emp.id) || (rName && rName === cleanEmpName);
         });
-        if (!matchRow) return emp;
-
+        if (!matchRow) continue;
         const newU = String(
-          matchRow['اسم المستخدم (Username)'] ||
-            matchRow['اسم المستخدم'] ||
-            matchRow.username ||
-            emp.username ||
-            ''
-        )
-          .trim()
-          .toLowerCase();
+          matchRow['اسم المستخدم (Username)'] || matchRow['اسم المستخدم'] || matchRow.username || emp.username || ''
+        ).trim().toLowerCase();
         const newP = String(
-          matchRow['كلمة المرور (Password)'] ||
-            matchRow['كلمة المرور'] ||
-            matchRow['كلمة السر'] ||
-            matchRow.password ||
-            emp.customPassword ||
-            (newU === 'admin' ? 'Admin@2026' : 'Traof@2026')
+          matchRow['كلمة المرور (Password)'] || matchRow['كلمة المرور'] || matchRow['كلمة السر'] || matchRow.password || ''
         ).trim();
-
-        if (!newU) return emp;
-        updatedCount++;
-        return {
-          ...emp,
-          username: newU,
-          customPassword: newP,
-          updatedAt: nowIso,
-        };
-      });
-
-      if (updatedCount === 0) {
-        return { ok: false, error: 'لم يتم العثور على موظفين مطابقين في الملف المرفوع.' };
+        if (!newU) continue;
+        if (newP && newP.length < 8) { failedCount++; continue; }
+        try {
+          const { data, error } = await supabase.rpc('manafeth_upsert_account', {
+            p_employee_id: emp.id,
+            p_username: newU,
+            p_password: newP || null,
+            p_status: emp.accountStatus || 'نشط',
+            p_actor: actorName,
+            p_token: sessionToken,
+          });
+          if (error || !data?.ok) { failedCount++; continue; }
+        } catch { failedCount++; continue; }
+        const cleanEmp = { ...emp, username: newU, updatedAt: nowIso };
+        delete cleanEmp.customPassword;
+        updates.set(emp.id, cleanEmp);
       }
 
+      if (updates.size === 0) {
+        return { ok: false, error: 'لم يتم تحديث أي حساب. تحقق من مطابقة الموظفين ومن أن كلمات المرور 8 أحرف على الأقل.' };
+      }
       commitOverlay((prev) => ({
         ...prev,
-        employees: nextEmployees,
+        employees: prev.employees.map((emp) => updates.get(emp.id) || emp),
       }), actorName);
-
       appendAudit({
         actorName,
         actorUsername: currentUser?.username || '',
@@ -2834,13 +2777,12 @@ export function OpsProvider({ children }) {
         actionType: 'استيراد وتحديث أسماء المستخدمين وكلمات المرور',
         entityType: 'employee_credentials_bulk',
         entityId: `CRED-IMP-${Date.now()}`,
-        entityTitle: `تحديث بيانات دخول (${updatedCount}) موظفًا`,
-        summary: `تم استيراد وتحديث أسماء المستخدمين وكلمات المرور لعدد (${updatedCount}) موظفًا عبر ملف Excel.`,
+        entityTitle: `تحديث بيانات دخول (${updates.size}) موظفًا`,
+        summary: `تم استيراد وتحديث بيانات دخول (${updates.size}) موظفًا عبر ملف Excel وحفظها على الخادم فقط.`,
       });
-
-      return { ok: true, count: updatedCount };
+      return { ok: true, count: updates.size, failedCount };
     },
-    [fullState.employees, currentUser, commitOverlay, appendAudit]
+    [fullState.employees, currentUser, sessionToken, commitOverlay, appendAudit]
   );
 
   // =========================================================================
@@ -3409,6 +3351,7 @@ export function OpsProvider({ children }) {
             p_password: null,
             p_status: 'غير نشط',
             p_actor: actorName,
+            p_token: sessionToken,
           });
         } catch {}
       }
@@ -3521,7 +3464,7 @@ export function OpsProvider({ children }) {
 
       return { ok: true, trashRecord };
     },
-    [currentUser, fullState, commitOverlay, appendAudit]
+    [currentUser, sessionToken, fullState, commitOverlay, appendAudit]
   );
 
   // Bulk Soft-Delete ("تحديد الكل + حذف المحدد" دفعة واحدة مع أرشفة آمنة في سلة المحذوفات)
@@ -3650,6 +3593,7 @@ export function OpsProvider({ children }) {
                 p_password: null,
                 p_status: 'غير نشط',
                 p_actor: actorName,
+                p_token: sessionToken,
               })
               .then(() => {});
           }
@@ -3815,7 +3759,7 @@ export function OpsProvider({ children }) {
 
       return { ok: true, count: trashRecords.length, trashRecords, skipped };
     },
-    [currentUser, fullState, commitOverlay, appendAudit]
+    [currentUser, sessionToken, fullState, commitOverlay, appendAudit]
   );
 
   // Full System Admin Restore of ANY Deleted Item ('مدير النظام يمكنه أسترجاع اي شي محذوف')
@@ -3844,6 +3788,7 @@ export function OpsProvider({ children }) {
           p_password: null,
           p_status: snapshot.accountStatus || 'نشط',
           p_actor: actorName,
+          p_token: sessionToken,
         });
       }
 
@@ -3966,7 +3911,7 @@ export function OpsProvider({ children }) {
 
       return { ok: true, restored: item };
     },
-    [currentUser, fullState.deletedItems, commitOverlay, appendAudit]
+    [currentUser, sessionToken, fullState.deletedItems, commitOverlay, appendAudit]
   );
 
   const bulkRestoreDeletedItems = useCallback(
@@ -4061,7 +4006,7 @@ export function OpsProvider({ children }) {
         newValue: finalRecord,
       });
     },
-    [currentUser, fullState, commitOverlay, appendAudit]
+    [currentUser, sessionToken, fullState, commitOverlay, appendAudit]
   );
 
   const applyReviewedActivitiesDiff = useCallback(
@@ -4343,42 +4288,11 @@ export function OpsProvider({ children }) {
   // UNIFIED COMPREHENSIVE EVALUATION PLATFORM ENGINE (v3.0 — Dual Local + Cloud)
   // =========================================================================
 
-  // Helper: issue/verify a Supabase session token using customPassword or defaultPassword
+  // The session token is issued at login (manafeth_issue_session) and is
+  // never re-minted from a locally stored/default password.
   const ensureServerEvalToken = useCallback(async () => {
-    if (!supabase) return null;
-    if (sessionToken) return sessionToken;
-    if (!currentUser?.username) return null;
-    if (Date.now() < cloudOfflineUntilRef.current) return null;
-    try {
-      const empRec = fullState.employees.find(
-        (e) => (e.username || '').toLowerCase() === currentUser.username.toLowerCase()
-      );
-      const pwd =
-        empRec?.customPassword ||
-        (currentUser.username.toLowerCase() === 'admin' ? 'Admin@2026' : 'Traof@2026');
-      const { data, error } = await supabase.rpc('manafeth_issue_session', {
-        p_username: currentUser.username,
-        p_password: pwd,
-      });
-      if (error && isNetworkFailureError(error.message)) {
-        cloudOfflineUntilRef.current = Date.now() + 30000;
-        return null;
-      }
-      if (!error && data?.ok && data.token) {
-        cloudOfflineUntilRef.current = 0;
-        setSessionToken(data.token);
-        try {
-          localStorage.setItem(SESSION_TOKEN_KEY, data.token);
-        } catch {}
-        return data.token;
-      }
-    } catch (err) {
-      if (isNetworkFailureError(err?.message)) {
-        cloudOfflineUntilRef.current = Date.now() + 30000;
-      }
-    }
-    return null;
-  }, [sessionToken, currentUser?.username, fullState.employees]);
+    return sessionToken || null;
+  }, [sessionToken]);
 
   // Helper: replay any locally-saved evaluations (syncStatus === 'local_pending') to Cloud
   const flushPendingEvaluationsToCloud = useCallback(

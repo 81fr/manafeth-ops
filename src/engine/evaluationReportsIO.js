@@ -1,5 +1,22 @@
 import * as XLSX from 'xlsx';
 
+// Every value that comes from stored/user data must be escaped before it is
+// interpolated into the print-window HTML (stored-XSS guard).
+export function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+const esc = escapeHtml;
+// Only allow simple CSS values (colors/sizes/alignment) from data.
+function safeCss(value, fallback) {
+  const v = String(value ?? '').trim();
+  return /^[#a-zA-Z0-9(),.\s%-]+$/.test(v) ? v : fallback;
+}
+
 /**
  * Export evaluation and performance records to Excel (.xlsx)
  */
@@ -59,8 +76,8 @@ export function printEvaluationsReport({
         .map(
           (s) => `
         <div class="stat-card">
-          <div class="stat-num" style="color: ${s.color || '#183b50'}">${s.value}</div>
-          <div class="stat-label">${s.label}</div>
+          <div class="stat-num" style="color: ${safeCss(s.color, '#183b50')}">${esc(s.value)}</div>
+          <div class="stat-label">${esc(s.label)}</div>
         </div>
       `
         )
@@ -70,7 +87,7 @@ export function printEvaluationsReport({
 
   const theadHtml = `
     <tr>
-      ${columns.map((c) => `<th style="${c.width ? `width: ${c.width};` : ''}">${c.label}</th>`).join('')}
+      ${columns.map((c) => `<th style="${c.width ? `width: ${safeCss(c.width, 'auto')};` : ''}">${esc(c.label)}</th>`).join('')}
     </tr>
   `;
 
@@ -95,9 +112,9 @@ export function printEvaluationsReport({
                 color = '#956700';
                 bg = '#fff3d8';
               }
-              val = `<span class="score-badge" style="color:${color}; background:${bg};">${val}%</span>`;
+              val = `<span class="score-badge" style="color:${color}; background:${bg};">${esc(val)}%</span>`;
             }
-            return `<td style="${c.align ? `text-align: ${c.align};` : ''}">${val}</td>`;
+            return `<td style="${c.align ? `text-align: ${safeCss(c.align, 'center')};` : ''}">${c.isScore ? val : esc(val)}</td>`;
           })
           .join('')}
       </tr>
@@ -110,7 +127,7 @@ export function printEvaluationsReport({
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="UTF-8">
-  <title>${title} | نادي تراؤف للبنين</title>
+  <title>${esc(title)} | نادي تراؤف للبنين</title>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Changa:wght@400;600;700;800&display=swap');
     :root {
@@ -241,9 +258,9 @@ export function printEvaluationsReport({
   </div>
 
   <div class="hero">
-    <h1>${title}</h1>
-    <p>${subtitle}</p>
-    ${dateRangeText ? `<p><strong>الفترة:</strong> ${dateRangeText}</p>` : ''}
+    <h1>${esc(title)}</h1>
+    <p>${esc(subtitle)}</p>
+    ${dateRangeText ? `<p><strong>الفترة:</strong> ${esc(dateRangeText)}</p>` : ''}
     <div class="gold-line"></div>
   </div>
 
@@ -254,7 +271,7 @@ export function printEvaluationsReport({
     <tbody>${tbodyHtml}</tbody>
   </table>
 
-  ${notes ? `<div style="font-size:12px; color:#475569; margin-bottom:15px; padding:10px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;"><strong>ملاحظات:</strong> ${notes}</div>` : ''}
+  ${notes ? `<div style="font-size:12px; color:#475569; margin-bottom:15px; padding:10px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px;"><strong>ملاحظات:</strong> ${esc(notes)}</div>` : ''}
 
   <div class="footer">
     <span>نظام إدارة العمليات والتقييم — نادي تراؤف للبنين</span>
@@ -295,7 +312,7 @@ export function printFieldVisitAdministrativeForm(visit) {
       return `
         <tr>
           <td style="text-align:center;font-weight:700">${i + 1}</td>
-          <td style="text-align:right;font-weight:600">${ax}</td>
+          <td style="text-align:right;font-weight:600">${esc(ax)}</td>
           <td style="text-align:center;font-weight:800;color:#b42318">${sc === 1 ? '✓' : ''}</td>
           <td style="text-align:center;font-weight:800;color:#c2410c">${sc === 2 ? '✓' : ''}</td>
           <td style="text-align:center;font-weight:800;color:#1d4ed8">${sc === 3 ? '✓' : ''}</td>
@@ -315,7 +332,7 @@ export function printFieldVisitAdministrativeForm(visit) {
 <html lang="ar" dir="rtl">
 <head>
   <meta charset="utf-8">
-  <title>نموذج تقييم زيارة ميدانية — ${visit.teacher || ''}</title>
+  <title>نموذج تقييم زيارة ميدانية — ${esc(visit.teacher || '')}</title>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Changa:wght@400;600;700;800&display=swap');
     body {
@@ -413,22 +430,22 @@ export function printFieldVisitAdministrativeForm(visit) {
   <div class="box">
     <div style="text-align:center; border-bottom: 2px solid #e2e8f0; padding-bottom: 12px;">
       <h2 style="color:#0b3a5b">نادي تراؤف للبنين — جمعية رعاية الأيتام بمحافظة حفر الباطن</h2>
-      <h3 style="color:#008a82">${visit.formTypeLabel || 'نموذج تقييم الزيارة الميدانية للموظفين'}</h3>
+      <h3 style="color:#008a82">${esc(visit.formTypeLabel || 'نموذج تقييم الزيارة الميدانية للموظفين')}</h3>
     </div>
 
     <div class="meta">
-      <div><strong>اسم الموظف / المعلم:</strong> ${visit.teacher || '—'}</div>
-      <div><strong>القسم / المرحلة:</strong> ${visit.dept || '—'}</div>
-      <div><strong>البرنامج / المادة / المجال:</strong> ${visit.subject || '—'}</div>
-      <div><strong>الصف / المجموعة / الموقع:</strong> ${visit.grade || '—'}</div>
-      <div><strong>عنوان الدرس / الفقرة / المهمة:</strong> ${visit.topic || '—'}</div>
-      <div><strong>التاريخ:</strong> ${visit.date || '—'}</div>
-      <div><strong>الفترة / الحصة / الوقت:</strong> ${visit.period || '—'}</div>
-      <div><strong>عدد المستفيدين / الطلاب:</strong> ${visit.students || '—'}</div>
-      <div><strong>اسم الزائر (المقيّم):</strong> ${visit.evaluator || '—'}</div>
-      <div><strong>الصفة الإشرافية للزائر:</strong> ${visit.evalRole || '—'}</div>
-      <div><strong>نوع الزيارة:</strong> ${visit.visitType || 'معلنة'}</div>
-      <div><strong>المدة (دقيقة):</strong> ${visit.duration || '45'}</div>
+      <div><strong>اسم الموظف / المعلم:</strong> ${esc(visit.teacher || '—')}</div>
+      <div><strong>القسم / المرحلة:</strong> ${esc(visit.dept || '—')}</div>
+      <div><strong>البرنامج / المادة / المجال:</strong> ${esc(visit.subject || '—')}</div>
+      <div><strong>الصف / المجموعة / الموقع:</strong> ${esc(visit.grade || '—')}</div>
+      <div><strong>عنوان الدرس / الفقرة / المهمة:</strong> ${esc(visit.topic || '—')}</div>
+      <div><strong>التاريخ:</strong> ${esc(visit.date || '—')}</div>
+      <div><strong>الفترة / الحصة / الوقت:</strong> ${esc(visit.period || '—')}</div>
+      <div><strong>عدد المستفيدين / الطلاب:</strong> ${esc(visit.students || '—')}</div>
+      <div><strong>اسم الزائر (المقيّم):</strong> ${esc(visit.evaluator || '—')}</div>
+      <div><strong>الصفة الإشرافية للزائر:</strong> ${esc(visit.evalRole || '—')}</div>
+      <div><strong>نوع الزيارة:</strong> ${esc(visit.visitType || 'معلنة')}</div>
+      <div><strong>المدة (دقيقة):</strong> ${esc(visit.duration || '45')}</div>
     </div>
 
     <table>
@@ -449,31 +466,31 @@ export function printFieldVisitAdministrativeForm(visit) {
     </table>
 
     <div class="sec" style="background:#f0fdf4; border-color:#86efac;">
-      <strong>المتوسط العام:</strong> ${visit.average || '—'} من 5
+      <strong>المتوسط العام:</strong> ${esc(visit.average || '—')} من 5
       &nbsp;&nbsp;|&nbsp;&nbsp;
-      <strong>التقدير العام:</strong> ${visit.rating || '—'}
+      <strong>التقدير العام:</strong> ${esc(visit.rating || '—')}
       &nbsp;&nbsp;|&nbsp;&nbsp;
       <strong>النسبة المئوية:</strong> ${Math.round(((Number(visit.average) || 0) / 5) * 100)}%
     </div>
 
-    <div class="sec"><strong>أبرز نقاط القوة والتميز:</strong><br>${visit.strengths || '—'}</div>
-    <div class="sec"><strong>الجوانب التي تحتاج إلى تحسين:</strong><br>${visit.improvements || '—'}</div>
-    <div class="sec"><strong>التوصيات والإجراءات المقترحة:</strong><br>${visit.recommendations || '—'}</div>
+    <div class="sec"><strong>أبرز نقاط القوة والتميز:</strong><br>${esc(visit.strengths || '—')}</div>
+    <div class="sec"><strong>الجوانب التي تحتاج إلى تحسين:</strong><br>${esc(visit.improvements || '—')}</div>
+    <div class="sec"><strong>التوصيات والإجراءات المقترحة:</strong><br>${esc(visit.recommendations || '—')}</div>
     <div class="sec">
-      <strong>الحاجة إلى متابعة لاحقة:</strong> ${followText}
+      <strong>الحاجة إلى متابعة لاحقة:</strong> ${esc(followText)}
     </div>
 
     <div class="sign">
       <div>
         <strong>توقيع الموظف / المعلم المُزار:</strong><br><br>
-        الاسم: ${visit.teacher || ''}<br>
+        الاسم: ${esc(visit.teacher || '')}<br>
         التوقيع: .................................<br>
-        التاريخ: ${visit.date || ''}
+        التاريخ: ${esc(visit.date || '')}
       </div>
       <div>
         <strong>توقيع الزائر / المشرف المقيّم:</strong><br><br>
-        الاسم: ${visit.evaluator || ''}<br>
-        الصفة: ${visit.evalRole || ''}<br>
+        الاسم: ${esc(visit.evaluator || '')}<br>
+        الصفة: ${esc(visit.evalRole || '')}<br>
         التوقيع: .................................
       </div>
     </div>

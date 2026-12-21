@@ -4,9 +4,26 @@ export const CLOUD_API_URL = (
 
 export const isCloudApiEnabled = Boolean(CLOUD_API_URL);
 
+// Must match SESSION_TOKEN_KEY in src/engine/store.jsx. The token is issued by
+// Supabase (manafeth_issue_session) and verified server-side by the Worker on
+// every request; without it the Worker rejects the call (fail-closed).
+const SESSION_TOKEN_KEY = 'manafeth_ops_session_token_v3';
+
+function getSessionToken() {
+  try {
+    return localStorage.getItem(SESSION_TOKEN_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
 async function requestJson(path, options = {}, timeoutMs = 8000) {
   if (!CLOUD_API_URL) {
     return { ok: false, error: 'Cloud API URL not configured' };
+  }
+  const token = getSessionToken();
+  if (!token) {
+    return { ok: false, error: 'يلزم تسجيل الدخول للوصول إلى السحابة.', status: 401 };
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -16,6 +33,7 @@ async function requestJson(path, options = {}, timeoutMs = 8000) {
       signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
         ...(options.headers || {}),
       },
     });

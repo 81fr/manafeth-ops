@@ -402,7 +402,7 @@ export default function EvaluationModal({
       improvements: improvements.trim(),
       recommendations: recommendations.trim(),
       attachmentName: attachmentName.trim(),
-      attachmentUrl: attachmentUrl.trim(),
+      attachmentUrl: /^https:\/\//i.test(attachmentUrl.trim()) ? attachmentUrl.trim() : '',
       shareWithEmployee,
     };
 

@@ -304,6 +304,10 @@ export default function ResourcesViews({ activeSubTab = 'employees', onOpenDetai
       setBannerMsg({ type: 'warn', text: 'يرجى إدخال اسم الموظف واسم المستخدم.' });
       return;
     }
+    if (!newEmpModal?.newPassword || newEmpModal.newPassword.trim().length < 8) {
+      setBannerMsg({ type: 'warn', text: 'يلزم تعيين كلمة مرور صريحة للموظف الجديد (8 أحرف على الأقل).' });
+      return;
+    }
     setSavingAccount(true);
     try {
       const effectiveRole = newEmpModal.isAdmin ? newEmpModal.adminLevel || 'custom_admin' : newEmpModal.role;
@@ -326,7 +330,8 @@ export default function ResourcesViews({ activeSubTab = 'employees', onOpenDetai
     }
   };
 
-  // Export all Employees Usernames & Passwords to Excel (.xlsx)
+  // Export employee directory to Excel (.xlsx). Passwords are never exported:
+  // they exist only as bcrypt hashes on the server.
   const handleExportCredentialsExcel = () => {
     const rows = filteredEmployees.map((emp, idx) => {
       const roleMeta = ROLES_META[emp.role] || ROLES_META.employee;
@@ -335,7 +340,6 @@ export default function ResourcesViews({ activeSubTab = 'employees', onOpenDetai
         'فيصل كساب العتيبي'
       );
       const uName = (emp.username || '').trim();
-      const pwd = emp.customPassword || (uName.toLowerCase() === 'admin' ? 'Admin@2026' : 'Traof@2026');
       return {
         'م': idx + 1,
         'الرقم الوظيفي': emp.id,
@@ -344,7 +348,6 @@ export default function ResourcesViews({ activeSubTab = 'employees', onOpenDetai
         'المسمى الوظيفي': emp.jobTitle || 'موظف',
         'الدور والصلاحية': emp.customRoleLabel || roleMeta.label,
         'اسم المستخدم (Username)': uName,
-        'كلمة المرور (Password)': pwd,
         'حالة الحساب': emp.accountStatus || 'نشط',
       };
     });
@@ -358,15 +361,14 @@ export default function ResourcesViews({ activeSubTab = 'employees', onOpenDetai
       { wch: 22 },
       { wch: 24 },
       { wch: 22 },
-      { wch: 20 },
       { wch: 14 },
     ];
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'بيانات_دخول_الموظفين');
-    XLSX.writeFile(wb, 'بيانات_دخول_موظفي_نادي_تراؤف.xlsx');
+    XLSX.utils.book_append_sheet(wb, ws, 'بيانات_الموظفين');
+    XLSX.writeFile(wb, 'بيانات_موظفي_نادي_تراؤف.xlsx');
     setBannerMsg({
       type: 'teal',
-      text: `تم تصدير ملف إكسل بيانات الدخول (اسم المستخدم وكلمة المرور لعدد ${rows.length} موظفًا) بنجاح.`,
+      text: `تم تصدير ملف إكسل بيانات الموظفين (عدد ${rows.length} موظفًا) دون كلمات المرور.`,
     });
   };
 
@@ -613,10 +615,10 @@ export default function ResourcesViews({ activeSubTab = 'employees', onOpenDetai
               className="btn btn-sm btn-secondary"
               style={{ fontWeight: 800, borderColor: 'rgba(16,185,129,0.4)', color: '#059669' }}
               onClick={handleExportCredentialsExcel}
-              title="تنزيل ملف إكسل يحتوي على اسم المستخدم وكلمة المرور لكل موظف"
+              title="تنزيل ملف إكسل ببيانات الموظفين وأسماء المستخدمين (دون كلمات المرور)"
             >
               <Download size={14} />
-              <span>تصدير بيانات الدخول (Excel)</span>
+              <span>تصدير بيانات الموظفين (Excel)</span>
             </button>
 
             {(canEditEmployees || canManagePermissions) && (
@@ -726,20 +728,6 @@ export default function ResourcesViews({ activeSubTab = 'employees', onOpenDetai
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
                           <span style={{ fontSize: '0.72rem', color: 'var(--brand-teal)', fontWeight: 800, direction: 'ltr' }}>
                             @{emp.username || emp.id.toLowerCase()}
-                          </span>
-                          <span
-                            style={{
-                              fontSize: '0.68rem',
-                              background: 'rgba(15,23,42,0.06)',
-                              color: 'var(--text-muted)',
-                              padding: '1px 6px',
-                              borderRadius: 4,
-                              fontWeight: 700,
-                              direction: 'ltr',
-                            }}
-                            title="كلمة المرور المعتمدة"
-                          >
-                            🔑 {emp.customPassword || ((emp.username || '').toLowerCase() === 'admin' ? 'Admin@2026' : 'Traof@2026')}
                           </span>
                         </div>
                       </td>

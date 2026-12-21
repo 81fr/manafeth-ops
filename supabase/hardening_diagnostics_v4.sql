@@ -110,33 +110,39 @@ create or replace function public.manafeth_upsert_account(
 returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 declare
   v_me public.manafeth_eval_access;
-  v_caller_name text := coalesce(p_actor, 'system');
   v_clean_user text := trim(coalesce(p_username, ''));
   v_existing public.manafeth_ops_accounts%rowtype;
   v_conflict text;
-  v_is_admin boolean := true;
-  v_pwd text;
+  v_is_admin boolean := false;
+  v_is_self boolean := false;
+  v_status text;
 begin
-  if p_token is not null and trim(p_token) <> '' then
-    v_me := public._eval_me(p_token);
-    v_is_admin := v_me.can_manage or public._ops_emp_is_full_admin(v_me.employee_id);
-    if not (v_is_admin
-            or public._ops_emp_has_perm(v_me.employee_id, 'edit_employees')
-            or public._ops_emp_has_perm(v_me.employee_id, 'create_employee')
-            or public._ops_emp_has_perm(v_me.employee_id, 'manage_permissions')) then
-      return jsonb_build_object('ok', false, 'message', 'ليست لديك صلاحية إدارة حسابات الموظفين.');
-    end if;
-    if (not v_is_admin) and public._ops_emp_is_full_admin(p_employee_id) then
-      return jsonb_build_object('ok', false, 'message', 'لا يمكن تعديل حساب مدير النظام إلا من مدير النظام نفسه.');
-    end if;
-    v_caller_name := coalesce(v_me.full_name, v_me.employee_id);
+  -- Fail closed: no token, no account management. Ever.
+  if p_token is null or trim(p_token) = '' then
+    return jsonb_build_object('ok', false, 'message', 'يلزم تسجيل الدخول لإدارة الحسابات.');
+  end if;
+
+  -- Raises on an invalid/expired/revoked session or a disabled account.
+  v_me := public._eval_me(p_token);
+  v_is_admin := v_me.can_manage or public._ops_emp_is_full_admin(v_me.employee_id);
+  v_is_self := (v_me.employee_id = p_employee_id);
+
+  if not (v_is_admin
+          or v_is_self
+          or public._ops_emp_has_perm(v_me.employee_id, 'edit_employees')
+          or public._ops_emp_has_perm(v_me.employee_id, 'create_employee')
+          or public._ops_emp_has_perm(v_me.employee_id, 'manage_permissions')) then
+    return jsonb_build_object('ok', false, 'message', 'ليست لديك صلاحية إدارة حسابات الموظفين.');
+  end if;
+  if (not v_is_admin) and (not v_is_self) and public._ops_emp_is_full_admin(p_employee_id) then
+    return jsonb_build_object('ok', false, 'message', 'لا يمكن تعديل حساب مدير النظام إلا من مدير النظام نفسه.');
   end if;
 
   if v_clean_user = '' then
     return jsonb_build_object('ok', false, 'message', 'اسم المستخدم مطلوب.');
   end if;
-  if p_password is not null and trim(p_password) <> '' and length(p_password) < 4 then
-    return jsonb_build_object('ok', false, 'message', 'كلمة المرور قصيرة جدًا.');
+  if p_password is not null and trim(p_password) <> '' and length(p_password) < 8 then
+    return jsonb_build_object('ok', false, 'message', 'كلمة المرور يجب أن تكون 8 أحرف على الأقل.');
   end if;
 
   select employee_id into v_conflict from public.manafeth_ops_accounts
@@ -147,26 +153,38 @@ begin
 
   select * into v_existing from public.manafeth_ops_accounts where employee_id = p_employee_id;
   if found then
+    -- Self-service cannot change account status; only managers can.
+    v_status := case when v_is_self and not v_is_admin
+                     then v_existing.account_status
+                     else coalesce(p_status, v_existing.account_status) end;
     update public.manafeth_ops_accounts set
       username = v_clean_user,
       password_secret = case when p_password is not null and trim(p_password) <> ''
-                             then extensions.crypt(p_password, extensions.gen_salt('bf', 8))
+                             then extensions.crypt(p_password, extensions.gen_salt('bf', 12))
                              else v_existing.password_secret end,
-      account_status = coalesce(p_status, v_existing.account_status),
-      updated_by = v_caller_name, updated_at = now()
+      account_status = v_status,
+      updated_by = coalesce(v_me.full_name, v_me.employee_id), updated_at = now()
     where employee_id = p_employee_id;
   else
-    v_pwd := case when p_password is not null and trim(p_password) <> '' then p_password else 'Traof@2026' end;
+    -- No default password: creating an account requires an explicit one,
+    -- and only a manager (not self-service) may create accounts.
+    if v_is_self and not v_is_admin then
+      return jsonb_build_object('ok', false, 'message', 'إنشاء الحسابات متاح لمدير النظام فقط.');
+    end if;
+    if p_password is null or trim(p_password) = '' then
+      return jsonb_build_object('ok', false, 'message', 'يلزم تعيين كلمة مرور صريحة عند إنشاء حساب جديد.');
+    end if;
+    v_status := coalesce(p_status, 'نشط');
     insert into public.manafeth_ops_accounts(employee_id, username, password_secret, account_status, updated_by, updated_at)
-    values (p_employee_id, v_clean_user, extensions.crypt(v_pwd, extensions.gen_salt('bf', 8)),
-            coalesce(p_status, 'نشط'), v_caller_name, now());
+    values (p_employee_id, v_clean_user, extensions.crypt(p_password, extensions.gen_salt('bf', 12)),
+            v_status, coalesce(v_me.full_name, v_me.employee_id), now());
   end if;
 
-  if coalesce(p_status, 'نشط') <> 'نشط' then
+  if v_status <> 'نشط' then
     update public.manafeth_ops_sessions set revoked = true where employee_id = p_employee_id;
   end if;
   return jsonb_build_object('ok', true, 'employeeId', p_employee_id, 'username', v_clean_user,
-                            'accountStatus', coalesce(p_status, 'نشط'));
+                            'accountStatus', v_status);
 end $$;
 
 drop function if exists public.manafeth_upsert_account(text, text, text, text, text);
@@ -246,7 +264,7 @@ begin
             left(v_el->>'stack', 2500), left(v_el->>'component', 1200),
             coalesce(v_emp, left(v_el->>'employeeId', 40)), coalesce(v_role, left(v_el->>'role', 40)), v_verified,
             left(v_el->>'appVersion', 20), left(v_el->>'userAgent', 200), left(v_el->>'viewport', 20),
-            greatest(1, least(coalesce((v_el->>'count')::int, 1), 1000)));
+            greatest(1, least(case when (v_el->>'count') ~ '^[0-9]+$' then (v_el->>'count')::int else 1 end, 1000)));
     v_n := v_n + 1;
   end loop;
   delete from public.manafeth_diag_events where created_at < now() - interval '45 days';
