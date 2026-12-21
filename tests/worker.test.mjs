@@ -13,7 +13,15 @@ function fixture(){
  CREATE TABLE notifications(id TEXT PRIMARY KEY,created_at TEXT,payload TEXT);`);
  db.exec(fs.readFileSync(new URL('../cloudflare-worker/security.sql',import.meta.url),'utf8'));
  const employees=[...STAFF,...OPERATORS].map(id=>({id,name:id,username:'test-'+id.toLowerCase(),role:'employee',accountStatus:'نشط',permissions:{},customPassword:'sensitive-fixture'}));
- db.prepare("INSERT INTO ops_state VALUES('ops_overlay_v1',?,'test','v1')").run(JSON.stringify({employees,weeklyCommitments:[{id:'unchanged'}],supervisionDuties:[{id:'duty'}]}));
+ const lesson=(id,periodId,leadEmployeeId,extra={})=>({id,exactDate:'2026-12-21',periodId,
+  periodName:{P1:'الفترة الأولى',P2:'الفترة الثانية'}[periodId],title:'حصة '+id,departmentId:'dept_elmi',
+  leadEmployeeId,employeeId:leadEmployeeId,scopeNames:['سادس أ'],venueName:'قاعة 1',isReserve:false,...extra});
+ const weeklyCommitments=[
+  lesson('C1','P1','EMP-20'),lesson('C2','P1','EMP-18'),
+  lesson('C3','P1','EMP-11',{isReserve:true,title:'احتياط'}),
+  lesson('C4','P2','EMP-20'),lesson('C5','P1','EMP-13'),
+ ];
+ db.prepare("INSERT INTO ops_state VALUES('ops_overlay_v1',?,'test','v1')").run(JSON.stringify({employees,weeklyCommitments,commitmentOverrides:{},supervisionDuties:[{id:'duty'}]}));
  const DB={prepare(sql){
    const q=db.prepare(sql);let values=[];
    return {bind(...args){values=args;return this;},first(){return q.get(...values)},all(){return {results:q.all(...values)}},run(){return {meta:q.run(...values)}}};
@@ -33,11 +41,18 @@ function fixture(){
  }
  return {db,DB,request,enroll};
 }
+function mutateEmployee(db,id,patch){
+ const row=db.prepare('SELECT payload FROM ops_state').get();
+ const state=JSON.parse(row.payload);
+ state.employees=state.employees.map(e=>e.id===id?{...e,...patch}:e);
+ db.prepare('UPDATE ops_state SET payload=?').run(JSON.stringify(state));
+}
 test('signed-out requests and untrusted origins are denied',async()=>{
  const {request}=fixture();
  assert.equal((await request('health')).body.authVersion,2);
- for(const p of ['state','evaluations/delete','evaluations/restore','evaluations/batch','evaluations/purge-test','audit','notifications','timetable/swap','credentials'])assert.equal((await request(p,{})).status,401);
+ for(const p of ['state','evaluations/delete','evaluations/restore','evaluations/batch','evaluations/purge-test','audit','notifications','timetable/swap','credentials','absence/cover','admin/reset-password','directory/import'])assert.equal((await request(p,{})).status,401);
  assert.equal((await request('bootstrap')).status,401);
+ assert.equal((await request('admin/overview')).status,401);
  assert.equal((await request('bootstrap',null,null,'https://other.invalid')).status,403);
 });
 test('authenticated employee cannot claim a different role, read passwords, or modify a plan via state',async()=>{
@@ -135,4 +150,97 @@ test('must-change blocks bootstrap until the password is changed',async()=>{
  const relogin=await request('login',{username,password:next});
  assert.equal(relogin.status,200);assert.equal(relogin.body.mustChange,false);
  assert.equal((await request('login',{username,password})).status,401);
+});
+
+test('ops-plus routes are denied for an ordinary employee',async()=>{
+ const {request,enroll}=fixture();
+ const {token}=await enroll('EMP-20');
+ assert.equal((await request('absence/cover',{date:'2026-12-21',assignments:[{commitmentId:'C1',absentId:'EMP-20',substituteId:'EMP-11'}]},token)).status,403);
+ assert.equal((await request('admin/overview',null,token)).status,403);
+ assert.equal((await request('admin/reset-password',{employeeId:'EMP-18'},token)).status,403);
+ assert.equal((await request('directory/import',{rows:[{id:'S1',name:'طالب'}]},token)).status,403);
+});
+test('absence cover validates server-side, writes overrides once and audits',async()=>{
+ const {request,enroll,db}=fixture();
+ const {token}=await enroll('EMP-31'); // designated operator
+ const cover=assignments=>request('absence/cover',{date:'2026-12-21',assignments},token);
+ // Invalid: reserve lesson, wrong absent lead, substitute is the absentee, bad date.
+ assert.equal((await cover([{commitmentId:'C3',absentId:'EMP-11',substituteId:'EMP-13'}])).status,400);
+ assert.equal((await cover([{commitmentId:'C1',absentId:'EMP-18',substituteId:'EMP-11'}])).status,400);
+ assert.equal((await cover([{commitmentId:'C1',absentId:'EMP-20',substituteId:'EMP-20'}])).status,400);
+ assert.equal((await request('absence/cover',{date:'2026-02-30',assignments:[{commitmentId:'C1',absentId:'EMP-20',substituteId:'EMP-11'}]},token)).status,400);
+ // Conflict: EMP-18 already teaches in P1.
+ assert.equal((await cover([{commitmentId:'C1',absentId:'EMP-20',substituteId:'EMP-18'}])).status,409);
+ // Conflict inside one request: same substitute twice in P1.
+ assert.equal((await cover([
+  {commitmentId:'C1',absentId:'EMP-20',substituteId:'EMP-11'},
+  {commitmentId:'C5',absentId:'EMP-13',substituteId:'EMP-11'},
+ ])).status,409);
+ const ok=await cover([
+  {commitmentId:'C1',absentId:'EMP-20',substituteId:'EMP-11'},
+  {commitmentId:'C4',absentId:'EMP-20',substituteId:'EMP-18'},
+ ]);
+ assert.equal(ok.status,200);assert.equal(ok.body.assignments.length,2);
+ const state=JSON.parse(db.prepare('SELECT payload FROM ops_state').get().payload);
+ const ov=state.commitmentOverrides['C1__2026-12-21'];
+ assert.equal(ov.action,'تغطية غياب اليوم');
+ assert.equal(ov.newLeadEmployeeId,'EMP-11');
+ assert.equal(ov.cancelledForDate,false);assert.equal(ov.suspendedForDate,false);
+ assert.ok(ov.updatedBy&&ov.updatedAt);
+ assert.equal(db.prepare("SELECT count(*) n FROM audit_logs WHERE json_extract(payload,'$.entityType')='absence_cover'").get().n,1);
+ // Already covered, and a substitute busy via an existing cover, are refused.
+ assert.equal((await cover([{commitmentId:'C1',absentId:'EMP-20',substituteId:'EMP-13'}])).status,409);
+ assert.equal((await cover([{commitmentId:'C5',absentId:'EMP-13',substituteId:'EMP-11'}])).status,409);
+});
+test('admin overview lists must-change accounts and directory import dedupes',async()=>{
+ const {request,enroll,db}=fixture();
+ await enroll('EMP-20',1);
+ await enroll('EMP-18',0);
+ const operator=await enroll('EMP-30');
+ const overview=await request('admin/overview',null,operator.token);
+ assert.equal(overview.status,200);
+ assert.deepEqual(overview.body.mustChange,[{employeeId:'EMP-20',username:'test-emp-20',name:'EMP-20'}]);
+ assert.equal(overview.body.changedCount,2);
+ assert.equal(overview.body.directoryCount,0);
+ assert.ok(!/salt|verifier/.test(JSON.stringify(overview.body)));
+ // Operators alone may not import the directory.
+ assert.equal((await request('directory/import',{rows:[{id:'S1',name:'طالب'}]},operator.token)).status,403);
+ mutateEmployee(db,'EMP-31',{permissions:{manage_permissions:true}});
+ const admin=await enroll('EMP-31');
+ assert.equal((await request('directory/import',{rows:[{id:'',name:'طالب'}]},admin.token)).status,400);
+ assert.equal((await request('directory/import',{rows:Array.from({length:2001},(_,i)=>({id:'S'+i,name:'طالب'}))},admin.token)).status,400);
+ const imported=await request('directory/import',{rows:[
+  {id:' S1 ',name:'  طالب   أول '},{id:'S2',name:'طالب ثانٍ'},{id:'S1',name:'طالب أول محدث'},
+ ]},admin.token);
+ assert.equal(imported.status,200);
+ assert.deepEqual([imported.body.imported,imported.body.total],[2,2]);
+ assert.equal(db.prepare('SELECT name FROM ops_directory WHERE id=?').get('S1').name,'طالب أول محدث');
+ assert.equal((await request('admin/overview',null,admin.token)).body.directoryCount,2);
+ assert.equal((await request('bootstrap',null,admin.token)).body.directory.length,2);
+});
+test('password reset forces change, revokes sessions and keeps a self-reset session gated',async()=>{
+ const {request,enroll,db}=fixture();
+ mutateEmployee(db,'EMP-31',{permissions:{manage_permissions:true}});
+ const target=await enroll('EMP-20');
+ const admin=await enroll('EMP-31');
+ const reset=await request('admin/reset-password',{employeeId:'EMP-20'},admin.token);
+ assert.equal(reset.status,200);
+ const temporary=reset.body.temporaryPassword;
+ assert.ok(temporary.length>=12);
+ assert.equal(db.prepare('SELECT must_change FROM ops_auth WHERE employee_id=?').get('EMP-20').must_change,1);
+ assert.equal((await request('bootstrap',null,target.token)).status,401); // old session revoked
+ assert.equal((await request('login',{username:target.username,password:target.password})).status,401);
+ const relogin=await request('login',{username:target.username,password:temporary});
+ assert.equal(relogin.status,200);assert.equal(relogin.body.mustChange,true);
+ assert.equal((await request('admin/overview',null,relogin.body.token)).status,403); // must-change gate
+ const audits=db.prepare('SELECT payload FROM audit_logs').all().map(r=>r.payload).join('\n');
+ assert.ok(!audits.includes(temporary));
+ assert.ok(audits.includes('password_reset'));
+ // Self-reset: current session survives but is must-change gated until changed.
+ const selfReset=await request('admin/reset-password',{employeeId:'EMP-31'},admin.token);
+ assert.equal(selfReset.status,200);
+ const gated=await request('bootstrap',null,admin.token);
+ assert.equal(gated.status,403);assert.equal(gated.body.mustChange,true);
+ assert.equal((await request('credentials',{action:'self',currentPassword:selfReset.body.temporaryPassword,newPassword:'NewPass123'},admin.token)).status,200);
+ assert.equal((await request('bootstrap',null,admin.token)).status,200);
 });

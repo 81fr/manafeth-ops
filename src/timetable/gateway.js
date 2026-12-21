@@ -7,7 +7,7 @@ const key='timetableDec2026';
 export function clean(value) {
   return JSON.parse(JSON.stringify(value,(k,v)=>/^(?:customPassword|newPassword|currentPassword|password|passwordHash|passwordSalt|sessionToken|token|__proto__|constructor|prototype)$/i.test(k)?undefined:v));
 }
-export function createGateway(base, legacyCheck=null) {
+export function createGateway(base) {
   let token=null, userId=null, latest=null, mode='signedOut', sessionEnd=0, saving=false;
   async function request(path,opts={},ms=12000,publicRequest=false) {
     if (!publicRequest && (!userId || Date.now()>=sessionEnd)) {
@@ -47,31 +47,22 @@ export function createGateway(base, legacyCheck=null) {
     if (!account || !password || account.length>100 || password.length>256) return failure(wrong);
     const health=await request('/api/health',{},10000,true);
     if (!health?.ok || health.backend!=='cloudflare-d1') return failure('تعذر التحقق من خدمة الدخول. أعد المحاولة عند استعادة الاتصال.');
-    let auth,first;
-    if (health.authVersion===2) {
-      // Token is held in memory. A refused or unavailable secure login never falls back.
-      auth=await rawLogin(account,password);
-      if (!auth.ok || !auth.token || !auth.employeeId) return failure(auth.error||wrong);
-      mode='secure'; token=auth.token;userId=auth.employeeId;sessionEnd=auth.expiresAt;
-      if(auth.mustChange){
-        const changed=await forcedPasswordChange(password);
-        if(!changed.ok){expire();return changed;}
-      }
-      first=await bootstrap();
-    } else if (legacyCheck && !health.authVersion && health.counts && !sessionStorage.getItem('manafeth_v2_only')) {
-      // Temporary cutover for installations still running the old Worker.
-      // Retire this adapter once the authenticated Worker is live.
-      const match=await legacyCheck(base,account,password,defaults);
-      if(!match?.ok) return failure(match?.error||wrong);
-      mode='transition'; userId=match.id; sessionEnd=Date.now()+4*3600000;
-      first=adopt(match.boot);
-    } else return failure('يلزم تفعيل خدمة الدخول الآمنة.');
+    // Fail closed: only the authenticated Worker (authVersion 2) may sign
+    // anyone in. The token is held in memory and never falls back.
+    if (health.authVersion!==2) return failure('يلزم تفعيل خدمة الدخول الآمنة.');
+    const auth=await rawLogin(account,password);
+    if (!auth.ok || !auth.token || !auth.employeeId) return failure(auth.error||wrong);
+    mode='secure'; token=auth.token;userId=auth.employeeId;sessionEnd=auth.expiresAt;
+    if(auth.mustChange){
+      const changed=await forcedPasswordChange(password);
+      if(!changed.ok){expire();return changed;}
+    }
+    const first=await bootstrap();
     const rows=first?.state?.employees?.length?first.state.employees:defaults;
     const employee=rows.find(x=>x.id===userId);
     if(!first?.ok || !active(employee) || first.state?.deletedItems?.some(x=>x.entityType==='employee'&&x.entityId===userId&&!x.isRestored)) {
       expire(); return failure(wrong);
     }
-    if(mode==='secure') try{sessionStorage.setItem('manafeth_v2_only','1');}catch{}
     return {ok:true,employee,employees:rows,boot:first};
   }
   async function forcedPasswordChange(currentPassword) {
@@ -152,24 +143,10 @@ export function createGateway(base, legacyCheck=null) {
     saving=true;
     try {
       const preview=exchange(latest,a,b,user,employees);
-      let plan;
-      if (mode==='secure') {
-        const result=await post('/api/timetable/swap',{a,b,revision});
-        if(!result.ok) return failure(result.status===409?stale:result.status===403?result.error:retry);
-        plan=result.plan;
-      } else if (mode==='transition' && legacyCheck) {
-        const before=await bootstrap();
-        if(!before?.ok || !before.state || latest.revision!==revision || before.state[key] && !valid(before.state[key])) return failure(stale);
-        const staff=before.state.employees||employees;
-        const operator=staff.find(p=>p.id===userId);
-        if(!operator || !canSwap(operator)) return failure('الحساب غير مخول.');
-        exchange(latest,a,b,operator,staff);
-        // Narrow write; never replace or resend the full operational record.
-        const write=await post('/api/state',{payload:{[key]:preview},updatedBy:user.name});
-        if(!write?.ok) return failure(retry);
-        const after=await bootstrap();
-        plan=after?.state?.[key];
-      } else return failure(retry);
+      if (mode!=='secure') return failure(retry);
+      const result=await post('/api/timetable/swap',{a,b,revision});
+      if(!result.ok) return failure(result.status===409?stale:result.status===403?result.error:retry);
+      const plan=result.plan;
       if(!valid(plan) || plan.revision!==preview.revision || !plan.order.every((id,i)=>id===preview.order[i])) return failure(retry);
       latest=plan;
       return {ok:true,plan};

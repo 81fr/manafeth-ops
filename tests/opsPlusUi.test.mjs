@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createOpsPlus, opsPlusAccess, parseDirectoryRows, riyadhToday} from '../src/timetable/OpsPlus.js';
+import {createGateway} from '../src/timetable/gateway.js';
+
+test('ops-plus access mirrors the Worker permission gates', () => {
+  const operator = opsPlusAccess({id: 'EMP-31'});
+  assert.equal(operator.canOpen, true);
+  assert.deepEqual(operator.tabs,
+    {cover: true, overview: true, passwords: false, directory: false, reports: true});
+
+  const admin = opsPlusAccess({id: 'EMP-01', role: 'full_admin'});
+  assert.deepEqual(admin.tabs,
+    {cover: true, overview: true, passwords: true, directory: true, reports: true});
+
+  const manager = opsPlusAccess({id: 'EMP-02', permissions: {manage_permissions: true}});
+  assert.deepEqual(manager.tabs,
+    {cover: false, overview: true, passwords: true, directory: true, reports: true});
+
+  const approver = opsPlusAccess({id: 'EMP-03', permissions: {approve_exception: true}});
+  assert.deepEqual(approver.tabs,
+    {cover: true, overview: false, passwords: false, directory: false, reports: true});
+
+  assert.equal(opsPlusAccess({id: 'EMP-04', permissions: {}}).canOpen, false);
+  assert.equal(opsPlusAccess(null).canOpen, false);
+});
+
+test('directory parsing handles headers, delimiters, duplicates and junk', () => {
+  const {rows, invalid} = parseDirectoryRows([
+    'المعرف,الاسم',
+    '1001,طالب أول',
+    '1002\tطالب ثانٍ',
+    '1001,طالب أول محدّث',
+    'سطر بلا فاصل',
+    ',اسم بلا معرف',
+    '',
+    '1003,"طالب, بفاصلة"',
+  ].join('\n'));
+  assert.deepEqual(rows, [
+    {id: '1001', name: 'طالب أول محدّث'},
+    {id: '1002', name: 'طالب ثانٍ'},
+    {id: '1003', name: 'طالب, بفاصلة'},
+  ]);
+  assert.equal(invalid, 2);
+  assert.deepEqual(parseDirectoryRows(''), {rows: [], invalid: 0});
+});
+
+test('riyadh today uses the Asia/Riyadh calendar day', () => {
+  // 2026-12-21T22:30Z is already 2026-12-22 in Riyadh (UTC+3).
+  assert.equal(riyadhToday(new Date('2026-12-21T22:30:00Z')), '2026-12-22');
+  assert.equal(riyadhToday(new Date('2026-12-21T10:00:00Z')), '2026-12-21');
+});
+
+// Minimal React stand-in: enough to render the closed dialog once.
+function fakeReact() {
+  return {
+    Fragment: Symbol('fragment'),
+    createElement: (type, props, ...children) => ({type, props, children}),
+    useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+    useRef: (init) => ({current: init}),
+    useEffect: () => {},
+  };
+}
+function texts(node, out = []) {
+  if (typeof node === 'string') out.push(node);
+  else if (Array.isArray(node)) node.forEach((child) => texts(child, out));
+  else if (node && typeof node === 'object') texts(node.children, out);
+  return out;
+}
+function render(actor) {
+  const state = {
+    employees: [actor, {id: 'EMP-10', name: 'معلم', accountStatus: 'نشط'}],
+    weeklyCommitments: [], commitmentOverrides: {}, departments: [], fieldVisits: [],
+  };
+  const Button = createOpsPlus(fakeReact(),
+    () => ({state, currentUser: {employeeId: actor.id}}),
+    {request: async () => ({ok: true}), credentials: async () => ({ok: true})});
+  return Button();
+}
+
+test('daily-operations button renders only for entitled staff', () => {
+  const operator = render({id: 'EMP-31', name: 'مشغّل', accountStatus: 'نشط'});
+  assert.ok(texts(operator).includes('التشغيل اليومي'));
+  assert.ok(texts(operator).includes('تغطية الغياب'));
+  assert.ok(!texts(operator).includes('كلمات المرور'));
+
+  const manager = render({id: 'EMP-02', name: 'مدير صلاحيات', accountStatus: 'نشط',
+    permissions: {manage_permissions: true}});
+  assert.ok(texts(manager).includes('كلمات المرور'));
+  assert.ok(texts(manager).includes('دليل الطلاب'));
+
+  assert.equal(render({id: 'EMP-10', name: 'معلم', accountStatus: 'نشط'}), null);
+});
+
+test('gateway fails closed when the Worker is not authVersion 2', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    return {ok: true, status: 200,
+      json: async () => ({ok: true, backend: 'cloudflare-d1', counts: {employees: 38}})};
+  };
+  try {
+    const gateway = createGateway('https://example.invalid');
+    const result = await gateway.login('someone', 'whatever', []);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /الدخول الآمنة/);
+    assert.deepEqual(calls, ['https://example.invalid/api/health']);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

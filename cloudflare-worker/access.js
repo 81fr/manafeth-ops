@@ -1,4 +1,4 @@
-import {active,canSwap,exchange,valid,initialPlan,TERM} from '../src/timetable/roster.js';
+import {active,canSwap,exchange,valid,initialPlan,TERM,OPERATORS} from '../src/timetable/roster.js';
 
 const doc='ops_overlay_v1';
 const enc=new TextEncoder();
@@ -138,6 +138,178 @@ export async function credentials(db,ctx,body,reply) {
  const result=await db.batch(statements);
  if(!result[0].meta.changes||!result[1].meta.changes)return reply(blank(),409);
  return reply({ok:true,username});
+}
+// ---- Ops-plus: absence cover, admin overview, password reset, directory ----
+const isAdmin=actor=>actor?.role==='full_admin'||actor?.systemRole==='full_admin';
+const isOperator=actor=>OPERATORS.includes(actor?.id);
+function validDate(value){
+ if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+ const d=new Date(value+'T00:00:00Z');
+ return !Number.isNaN(d.getTime())&&d.toISOString().slice(0,10)===value;
+}
+const leadOf=c=>c?.leadEmployeeId||c?.employeeId||null;
+function auditEntry(actor,entityType,actionType,entityId,entityTitle,summary,newValue){
+ return {id:'AUD-'+crypto.randomUUID(),timestamp:new Date().toISOString(),entityType,entityId,actionType,
+  actorName:actor.name,actorUsername:actor.username,actorRole:actor.role,actorEmployeeId:actor.id,
+  entityTitle,summary,newValue};
+}
+export async function absenceCover(db,ctx,body,reply){
+ const {actor,state,version}=ctx;
+ if(!isOperator(actor)&&!permitted(actor,'approve_exception'))return reply(blank(),403);
+ const date=body?.date,assignments=body?.assignments;
+ if(!validDate(date)||!Array.isArray(assignments)||!assignments.length||assignments.length>200)return reply(blank(),400);
+ const commitments=(Array.isArray(state.weeklyCommitments)?state.weeklyCommitments:[]).filter(c=>c?.exactDate===date);
+ const byId=new Map();
+ for(const c of commitments){if(byId.has(c.id))return reply(blank(),400);byId.set(c.id,c);}
+ const overrides=(state.commitmentOverrides&&typeof state.commitmentOverrides==='object'&&!Array.isArray(state.commitmentOverrides))?state.commitmentOverrides:{};
+ const overrideOf=c=>overrides[`${c.id}__${date}`]||null;
+ const cancelled=ov=>!!(ov&&(ov.cancelledForDate||ov.suspendedForDate));
+ // Effective busy periods from existing commitments and cover overrides.
+ const busy=new Map(); // employeeId -> Map<periodId, Set<commitmentId>>
+ const markBusy=(id,c)=>{if(!id||!c.periodId)return;
+  if(!busy.has(id))busy.set(id,new Map());
+  const periods=busy.get(id);
+  if(!periods.has(c.periodId))periods.set(c.periodId,new Set());
+  periods.get(c.periodId).add(c.id);};
+ for(const c of commitments){
+  const ov=overrideOf(c);
+  if(cancelled(ov)||c.isReserve)continue;
+  markBusy(ov?.newLeadEmployeeId||leadOf(c),c);
+  for(const id of c.participatingEmployeeIds||[])markBusy(id,c);
+ }
+ const absentIds=new Set(assignments.map(a=>a?.absentId));
+ const seenCommitments=new Set(),planned=[];
+ for(const item of assignments){
+  const {commitmentId,absentId,substituteId}=item||{};
+  if(typeof commitmentId!=='string'||typeof absentId!=='string'||typeof substituteId!=='string')return reply(blank(),400);
+  if(seenCommitments.has(commitmentId))return reply(blank(),400);
+  seenCommitments.add(commitmentId);
+  const commitment=byId.get(commitmentId);
+  if(!commitment||commitment.isReserve||leadOf(commitment)!==absentId)return reply(blank(),400);
+  if(!employee(state,absentId))return reply(blank(),400);
+  const substitute=employee(state,substituteId);
+  if(!substitute||substituteId===absentId||absentIds.has(substituteId))return reply(blank(),400);
+  const existing=overrideOf(commitment);
+  if(cancelled(existing)||existing?.newLeadEmployeeId)return reply(blank(),409);
+  // Busy in the same period via any other lesson (own, participant, or an
+  // existing cover) conflicts; being a participant in this very lesson does
+  // not, since the substitute is already present there.
+  const ownBusy=busy.get(substituteId)?.get(commitment.periodId);
+  if(ownBusy&&[...ownBusy].some(id=>id!==commitmentId))return reply(blank(),409);
+  if(planned.some(p=>p.substituteId===substituteId&&p.periodId===commitment.periodId))return reply(blank(),409);
+  planned.push({commitment,commitmentId,absentId,substituteId,periodId:commitment.periodId,
+   note:typeof item.note==='string'?item.note.trim().slice(0,500):''});
+ }
+ const now=new Date().toISOString();
+ const nextOverrides={...overrides};
+ for(const p of planned){
+  nextOverrides[`${p.commitmentId}__${date}`]={
+   action:'تغطية غياب اليوم',
+   note:p.note||`بديل عن ${employee(state,p.absentId).name}`,
+   newLeadEmployeeId:p.substituteId,
+   updatedBy:actor.name,updatedAt:now,cancelledForDate:false,suspendedForDate:false};
+ }
+ state.commitmentOverrides=nextOverrides;
+ state._cloudUpdatedAt=now;
+ const clean=planned.map(({commitmentId,absentId,substituteId,periodId})=>({commitmentId,absentId,substituteId,periodId}));
+ const log=auditEntry(actor,'absence_cover','تغطية غياب اليوم',date,'جدول بديل المعلمين',
+  `تغطية ${clean.length} حصة بتاريخ ${date}: `+clean.map(p=>`${employee(state,p.absentId).name} ← ${employee(state,p.substituteId).name} (${p.periodId})`).join('، '),
+  {date,assignments:clean});
+ const [write,logged]=await db.batch([
+  db.prepare('UPDATE ops_state SET payload=?,updated_by=?,updated_at=? WHERE doc_key=? AND updated_at=?')
+   .bind(JSON.stringify(state),actor.name,now,doc,version),
+  db.prepare('INSERT INTO audit_logs(id,timestamp,payload) SELECT ?,?,? WHERE changes()=1')
+   .bind(log.id,log.timestamp,JSON.stringify(log))
+ ]);
+ if(write.meta.changes!==1||logged.meta.changes!==1)return reply(blank(),409);
+ return reply({ok:true,assignments:clean});
+}
+export async function adminOverview(db,ctx,reply){
+ const {actor,state}=ctx;
+ if(!isOperator(actor)&&!permitted(actor,'manage_permissions'))return reply(blank(),403);
+ const [auth,directory]=await Promise.all([
+  db.prepare('SELECT employee_id,username,must_change FROM ops_auth ORDER BY employee_id').all(),
+  db.prepare('SELECT COUNT(*) AS n FROM ops_directory').first()
+ ]);
+ const rows=auth?.results||[];
+ const nameOf=id=>state.employees.find(e=>e.id===id)?.name||null;
+ const mustChange=rows.filter(r=>r.must_change===1)
+  .map(r=>({employeeId:r.employee_id,username:r.username,name:nameOf(r.employee_id)}));
+ return reply({ok:true,mustChange,changedCount:rows.length-mustChange.length,
+  totalAccounts:rows.length,directoryCount:directory?.n||0});
+}
+function temporaryPassword(){
+ const sets=['ABCDEFGHJKLMNPQRSTUVWXYZ','abcdefghijkmnpqrstuvwxyz','23456789','!@#$%&*?'];
+ const pick=set=>set[crypto.getRandomValues(new Uint8Array(1))[0]%set.length];
+ const chars=sets.map(pick);
+ const all=sets.join('');
+ while(chars.length<16)chars.push(pick(all));
+ for(let i=chars.length-1;i>0;i--){
+  const j=crypto.getRandomValues(new Uint32Array(1))[0]%(i+1);
+  [chars[i],chars[j]]=[chars[j],chars[i]];
+ }
+ return chars.join('');
+}
+export async function resetPassword(db,ctx,body,reply){
+ const {actor,state,digest}=ctx;
+ if(!permitted(actor,'manage_permissions'))return reply(blank(),403);
+ const employeeId=body?.employeeId;
+ if(typeof employeeId!=='string'||!/^EMP-[0-9]{2,12}$/.test(employeeId))return reply(blank(),400);
+ const target=employee(state,employeeId);
+ if(!target)return reply(blank(),400);
+ // A non-admin permission manager may not reset an admin / fellow manager.
+ if(!isAdmin(actor)&&employeeId!==actor.id&&(isAdmin(target)||target.permissions?.manage_permissions))return reply(blank(),403);
+ if(!await attempt(db,'reset:'+actor.id,10))return reply(blank(),429);
+ const account=await db.prepare('SELECT employee_id,username,version FROM ops_auth WHERE employee_id=?').bind(employeeId).first();
+ if(!account)return reply(blank(),400);
+ const password=temporaryPassword();
+ const row=await verifier(password);
+ const revision=account.version+1,self=employeeId===actor.id;
+ const log=auditEntry(actor,'password_reset','إعادة تعيين كلمة المرور',employeeId,target.name,
+  `إعادة تعيين كلمة مرور ${target.name} (${account.username}) بكلمة مؤقتة وتغيير إجباري عند الدخول${self?' (إعادة تعيين ذاتية)':''}.`,
+  {employeeId,username:account.username,mustChange:true,selfReset:self});
+ // Side effects are tied to this exact verifier so a lost version race
+ // cannot delete sessions or write audit for a password that never landed.
+ const guard='EXISTS(SELECT 1 FROM ops_auth WHERE employee_id=? AND version=? AND verifier=?)';
+ const statements=[
+  db.prepare('UPDATE ops_auth SET salt=?,verifier=?,version=?,must_change=1 WHERE employee_id=? AND version=?')
+   .bind(row.salt,row.verifier,revision,employeeId,account.version),
+  db.prepare(`DELETE FROM ops_sessions WHERE employee_id=? AND digest<>? AND ${guard}`)
+   .bind(employeeId,digest,employeeId,revision,row.verifier)
+ ];
+ // Self-reset keeps the actor's current session (now must-change gated).
+ if(self)statements.push(db.prepare(`UPDATE ops_sessions SET version=? WHERE digest=? AND ${guard}`)
+  .bind(revision,digest,employeeId,revision,row.verifier));
+ statements.push(db.prepare(`INSERT INTO audit_logs(id,timestamp,payload) SELECT ?,?,? WHERE ${guard}`)
+  .bind(log.id,log.timestamp,JSON.stringify(log),employeeId,revision,row.verifier));
+ const result=await db.batch(statements);
+ if(result[0].meta.changes!==1||result.at(-1).meta.changes!==1)return reply(blank(),409);
+ return reply({ok:true,employeeId,username:account.username,temporaryPassword:password});
+}
+export async function directoryImport(db,ctx,body,reply){
+ const {actor}=ctx;
+ if(!permitted(actor,'manage_permissions'))return reply(blank(),403);
+ const rows=body?.rows;
+ if(!Array.isArray(rows)||!rows.length||rows.length>2000)return reply(blank(),400);
+ const clean=new Map();
+ for(const row of rows){
+  if(!row||typeof row!=='object'||Array.isArray(row))return reply(blank(),400);
+  const id=String(row.id??'').trim(),name=String(row.name??'').replace(/\s+/g,' ').trim();
+  if(!id||id.length>64||/[\x00-\x1f\x7f]/.test(id)||!name||name.length>200||/[\x00-\x1f\x7f]/.test(name))return reply(blank(),400);
+  clean.set(id,name); // duplicate ids: last row wins
+ }
+ const entries=[...clean.entries()];
+ for(let i=0;i<entries.length;i+=500){
+  await db.batch(entries.slice(i,i+500).map(([id,name])=>
+   db.prepare('INSERT OR REPLACE INTO ops_directory(id,name) VALUES(?,?)').bind(id,name)));
+ }
+ const total=(await db.prepare('SELECT COUNT(*) AS n FROM ops_directory').first())?.n||0;
+ const log=auditEntry(actor,'directory_import','استيراد دليل الطلاب','ops_directory','دليل الطلاب',
+  `استيراد ${entries.length} سجلًا إلى دليل الطلاب (الإجمالي ${total}).`,
+  {imported:entries.length,total});
+ await db.prepare('INSERT INTO audit_logs(id,timestamp,payload) VALUES(?,?,?)')
+  .bind(log.id,log.timestamp,JSON.stringify(log)).run();
+ return reply({ok:true,imported:entries.length,total});
 }
 const permissions={
  tasks:['create_task'],scheduledExecutions:['schedule_planned_program','edit_program','approve_program'],

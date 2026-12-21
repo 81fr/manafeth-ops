@@ -1,4 +1,4 @@
-import {authenticate,login,getPlan,swap,credentials,safeguard,permitted,filteredState} from './access.js';
+import {authenticate,login,getPlan,swap,credentials,safeguard,permitted,filteredState,absenceCover,adminOverview,resetPassword,directoryImport} from './access.js';
 
 const ORIGIN='https://81fr.github.io';
 const CORS_HEADERS = {
@@ -117,7 +117,7 @@ export default {
       let body={};
       if(post){
         if(!/^application\/json(?:;|$)/i.test(request.headers.get('content-type')||''))return denied(415);
-        const limit=path==='/api/login'?2048:path==='/api/state'?1900000:700000;
+        const limit=path==='/api/login'?2048:(path==='/api/state'||path==='/api/directory/import')?1900000:700000;
         if(Number(request.headers.get('Content-Length')||0)>limit)return denied(413);
         const bytes=await request.arrayBuffer();
         if(bytes.byteLength>limit)return denied(413);
@@ -136,6 +136,10 @@ export default {
       }
       if(post && path==='/api/timetable/swap')return await swap(env.DB,ctx,body,jsonResponse);
       if(post && path==='/api/credentials')return await credentials(env.DB,ctx,body,jsonResponse);
+      if(post && path==='/api/absence/cover')return await absenceCover(env.DB,ctx,body,jsonResponse);
+      if(!post && path==='/api/admin/overview')return await adminOverview(env.DB,ctx,jsonResponse);
+      if(post && path==='/api/admin/reset-password')return await resetPassword(env.DB,ctx,body,jsonResponse);
+      if(post && path==='/api/directory/import')return await directoryImport(env.DB,ctx,body,jsonResponse);
       body=safeguard(body);
       if (request.method === 'GET' && path === '/api/bootstrap') {
         const [evRows,audRows,ntfRows,plan,roster]=await Promise.all([
