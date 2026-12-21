@@ -1,3 +1,4 @@
+import {escapeFields,escapeText} from '../timetable/reports.js';
 import * as XLSX from 'xlsx';
 
 /**
@@ -47,6 +48,8 @@ export function printEvaluationsReport({
     return;
   }
 
+  title=escapeText(title); subtitle=escapeText(subtitle); dateRangeText=escapeText(dateRangeText);
+  notes=escapeText(notes); stats=escapeFields(stats); columns=escapeFields(columns);
   const dateNow = new Date().toLocaleDateString('ar-SA', {
     year: 'numeric',
     month: 'long',
@@ -81,7 +84,7 @@ export function printEvaluationsReport({
       <tr>
         ${columns
           .map((c) => {
-            let val = r[c.key];
+            let val = escapeText(r[c.key]);
             if (c.key === '#') val = idx + 1;
             if (val == null || val === '') val = '—';
             if (c.isScore) {
@@ -269,6 +272,7 @@ export function printEvaluationsReport({
 </body>
 </html>`;
 
+  printWindow.opener=null;
   printWindow.document.open();
   printWindow.document.write(html);
   printWindow.document.close();
@@ -279,6 +283,7 @@ export function printEvaluationsReport({
  * Matches https://adorable-seahorse-421f7f.netlify.app/ exportVisit()
  */
 export function printFieldVisitAdministrativeForm(visit) {
+  visit=escapeFields(visit);
   if (!visit) return;
   const printWindow = window.open('', '_blank', 'width=1050,height=850');
   if (!printWindow) {
@@ -484,6 +489,7 @@ export function printFieldVisitAdministrativeForm(visit) {
 </body>
 </html>`;
 
+  printWindow.opener=null;
   printWindow.document.open();
   printWindow.document.write(html);
   printWindow.document.close();

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { LogIn, Lock, User, Eye, EyeOff, ShieldCheck, AlertCircle, KeyRound } from 'lucide-react';
+import { LogIn, Lock, User, Eye, EyeOff, ShieldCheck, AlertCircle } from 'lucide-react';
 import { useOps } from '../engine/store';
-import ChangeOwnCredentialsModal from './ChangeOwnCredentialsModal';
+
 
 export default function LoginScreen({ onLoggedIn }) {
   const { state, loginWithCredentials } = useOps();
@@ -10,7 +10,7 @@ export default function LoginScreen({ onLoggedIn }) {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [loginError, setLoginError] = useState('');
-  const [showChangeModal, setShowChangeModal] = useState(false);
+
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -244,22 +244,6 @@ export default function LoginScreen({ onLoggedIn }) {
               <span>{submitting ? 'جاري التحقق وتسجيل الدخول...' : 'تسجيل الدخول'}</span>
             </button>
 
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => setShowChangeModal(true)}
-              style={{
-                height: 40,
-                fontSize: '0.84rem',
-                fontWeight: 800,
-                justifyContent: 'center',
-                borderColor: 'rgba(0,165,155,0.4)',
-                color: 'var(--brand-teal)',
-              }}
-            >
-              <KeyRound size={16} />
-              <span>تغيير اسم المستخدم أو كلمة المرور الخاصة بالموظف</span>
-            </button>
           </form>
 
           <div
@@ -272,16 +256,11 @@ export default function LoginScreen({ onLoggedIn }) {
               lineHeight: 1.65,
             }}
           >
-            يمكن لكل موظف تعديل اسم المستخدم وكلمة المرور الخاصة به مباشرة من الزر أعلاه أو من داخل حسابه بعد تسجيل الدخول.
+            يمكن لكل موظف تعديل اسم المستخدم وكلمة المرور الخاصة به من داخل حسابه بعد تسجيل الدخول.
           </div>
         </div>
       </div>
 
-      <ChangeOwnCredentialsModal
-        isOpen={showChangeModal}
-        onClose={() => setShowChangeModal(false)}
-        fromLoginScreen
-      />
     </div>
   );
 }

@@ -1,0 +1,165 @@
+import {randomBytes,createHash,pbkdf2,timingSafeEqual} from 'node:crypto';
+import {Buffer} from 'node:buffer';
+import {active,canSwap,exchange,valid,initialPlan,TERM} from '../src/timetable/roster.js';
+
+const doc='ops_overlay_v1';
+const sha=value=>createHash('sha256').update(value).digest('hex');
+const blank=()=>({ok:false,error:'تعذر تنفيذ الطلب.'});
+export function safeguard(obj) {
+ return JSON.parse(JSON.stringify(obj,(key,value)=>
+   /^(?:__proto__|constructor|prototype|password|newPassword|currentPassword|customPassword|passwordHash|passwordSalt|password_secret|salt|verifier|sessionToken|token|access_token|refresh_token)$/i.test(key)?undefined:value));
+}
+export function derive(value,salt) {
+ return new Promise((resolve,reject)=>pbkdf2(value,salt,600000,32,'sha256',(err,b)=>err?reject(err):resolve(b)));
+}
+export async function verifier(value) {
+ const salt=randomBytes(24).toString('base64url');
+ return {salt,verifier:(await derive(value,salt)).toString('base64url')};
+}
+async function verify(password,row) {
+ const bytes=await derive(password,row?.salt||'invalid-username');
+ const expected=Buffer.from(row?.verifier||'','base64url');
+ return expected.length===bytes.length && timingSafeEqual(bytes,expected);
+}
+export async function stateRow(db) {
+ const row=await db.prepare('SELECT payload, updated_at FROM ops_state WHERE doc_key=?').bind(doc).first();
+ if(!row?.payload) throw new Error('Uninitialized state');
+ const state=safeguard(JSON.parse(row.payload));
+ if(!Array.isArray(state.employees))throw new Error('Missing staff');
+ return {state,version:row.updated_at};
+}
+function employee(state,id) {
+ const found=state.employees.filter(e=>e?.id===id);
+ if(found.length!==1 || !active(found[0]) || state.deletedItems?.some(t=>!t.isRestored&&t.entityType==='employee'&&t.entityId===id))return null;
+ return found[0];
+}
+export function permitted(actor,key){
+ return !!actor && (actor.role==='full_admin'||actor.systemRole==='full_admin'||actor.permissions?.[key]===true);
+}
+export async function attempt(db,tag,max) {
+ const now=Date.now(),bucket=sha(tag+'-'+Math.floor(now/600000));
+ const row=await db.prepare('INSERT INTO ops_attempts(bucket,hits,expires) VALUES(?,1,?) ON CONFLICT(bucket) DO UPDATE SET hits=hits+1 RETURNING hits')
+   .bind(bucket,now+600000).first();
+ return row?.hits<=max;
+}
+export async function login(db,req,data,reply) {
+ const user=String(data.username||'').trim().toLowerCase();
+ if(!user||user.length>100||typeof data.password!=='string'||!data.password||data.password.length>256)return reply(blank(),401);
+ const ip=req.headers.get('CF-Connecting-IP')||'unknown';
+ if(!await attempt(db,'ip:'+ip,100)||!await attempt(db,'account:'+user,10))return reply(blank(),429);
+ const row=await db.prepare('SELECT employee_id,username,version,salt,verifier FROM ops_auth WHERE username=?').bind(user).first();
+ if(!await verify(data.password,row)) return reply(blank(),401);
+ const {state}=await stateRow(db);
+ const actor=employee(state,row.employee_id);
+ if(!actor||String(actor.username).toLowerCase()!==user)return reply(blank(),401);
+ const now=Date.now(),token=randomBytes(32).toString('base64url'),expiresAt=now+4*3600000;
+ await db.batch([
+  db.prepare('DELETE FROM ops_sessions WHERE expires<=?').bind(now),
+  db.prepare('DELETE FROM ops_attempts WHERE expires<=? OR bucket=?').bind(now,sha('account:'+user+'-'+Math.floor(now/600000))),
+  db.prepare('INSERT INTO ops_sessions(digest,employee_id,version,expires) VALUES(?,?,?,?)').bind(sha(token),actor.id,row.version,expiresAt)
+ ]);
+ return reply({ok:true,token,employeeId:actor.id,expiresAt});
+}
+export async function authenticate(req,db) {
+ const header=/^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.get('Authorization')||'');
+ if(!header)return null;
+ const digest=sha(header[1]);
+ const row=await db.prepare('SELECT a.employee_id, a.username, a.version FROM ops_sessions s JOIN ops_auth a ON a.employee_id=s.employee_id AND s.version=a.version WHERE s.digest=? AND s.expires>?')
+   .bind(digest,Date.now()).first();
+ if(!row)return null;
+ const {state,version}=await stateRow(db);
+ const actor=employee(state,row.employee_id);
+ if(!actor || actor.username?.toLowerCase()!==row.username.toLowerCase())return null;
+ return {actor,digest,state,version};
+}
+export async function getPlan(db,state) {
+ const saved=await db.prepare('SELECT plan FROM ops_timetable WHERE term=?').bind(TERM).first();
+ const p=saved?JSON.parse(saved.plan):state?.timetableDec2026??initialPlan();
+ if(!valid(p)) throw new Error('Invalid timetable');
+ return p;
+}
+export async function swap(db,ctx,body,reply){
+ const {actor,state}=ctx;
+ if(!canSwap(actor))return reply(blank(),403);
+ const plan=await getPlan(db,state);
+ if(plan.revision!==body.revision)return reply(blank(),409);
+ const {a,b}=body;
+ if(!employee(state,a)||!employee(state,b)||a===b)return reply(blank(),400);
+ let next;
+ try { next=exchange(plan,a,b,actor,state.employees); }catch{return reply(blank(),400);}
+ const id='SWAP-'+crypto.randomUUID(),timestamp=new Date().toISOString();
+ const log={id,timestamp,entityType:'timetable_swap',entityId:String(next.revision),actionType:'تبديل الجداول الدراسية',actorName:actor.name,actorUsername:actor.username,actorRole:actor.role,actorEmployeeId:actor.id,entityTitle:'برنامج التقوية',summary:'تبديل جدولي '+employee(state,a).name+' و'+employee(state,b).name+' للأسبوعين.',newValue:{a,b,revision:next.revision}};
+ const [write,logged]=await db.batch([
+   db.prepare(`INSERT INTO ops_timetable(term,revision,plan,last_id) VALUES(?,?,?,?)
+    ON CONFLICT(term) DO UPDATE SET revision=excluded.revision,plan=excluded.plan,last_id=excluded.last_id
+    WHERE ops_timetable.revision=?`).bind(TERM,next.revision,JSON.stringify(next),id,plan.revision),
+   db.prepare('INSERT INTO audit_logs(id,timestamp,payload) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM ops_timetable WHERE term=? AND last_id=?)')
+    .bind(id,timestamp,JSON.stringify(log),TERM,id)
+ ]);
+ if(write.meta.changes!==1||logged.meta.changes!==1)return reply(blank(),409);
+ return reply({ok:true,plan:next});
+}
+export async function credentials(db,ctx,body,reply) {
+ const {actor,state,digest,version}=ctx;
+ const self=body.action==='self';
+ if(!self && (body.action!=='manage'||!permitted(actor,'manage_permissions')))return reply(blank(),403);
+ if(!await attempt(db,'change:'+actor.id,10))return reply(blank(),429);
+ const target=self?actor:safeguard(body.employee||{});
+ if(!target?.id||!/^EMP-[0-9]{2,12}$/.test(target.id))return reply(blank(),400);
+ const old=state.employees.find(x=>x.id===target.id);
+ if(!self && (target.id===actor.id || ((old?.role==='full_admin'||target.role==='full_admin'||target.permissions?.manage_permissions)&&actor.role!=='full_admin')))return reply(blank(),403);
+ const account=await db.prepare('SELECT * FROM ops_auth WHERE employee_id=?').bind(target.id).first();
+ if(self && (typeof body.currentPassword!=='string'||body.currentPassword.length>256||!await verify(body.currentPassword,account)))return reply(blank(),403);
+ const username=String(self?(body.newUsername||actor.username):target.username||'').trim().toLowerCase();
+ if(!username||username.length>100||/[\s<>\x00-\x1f]/.test(username)||state.employees.some(e=>e.id!==target.id&&e.username?.toLowerCase()===username))return reply(blank(),400);
+ const pwd=body.newPassword||'';
+ if((!account||pwd)&&(typeof pwd!=='string'||pwd.trim().length<12||pwd.length>128))return reply(blank(),400);
+ const row=pwd?await verifier(pwd):account;
+ const now=new Date().toISOString(),next={...old,...target,username,updatedAt:now};
+ state.employees=old?state.employees.map(e=>e.id===target.id?next:e):[...state.employees,next];
+ const revision=(account?.version||0)+1;
+ const statements=[
+  db.prepare('UPDATE ops_state SET payload=?,updated_by=?,updated_at=? WHERE doc_key=? AND updated_at=?').bind(JSON.stringify(state),actor.name,now,doc,version),
+  db.prepare(`INSERT INTO ops_auth(employee_id,username,salt,verifier,version)
+    SELECT ?,?,?,?,? WHERE changes()=1 ON CONFLICT(employee_id) DO UPDATE SET username=excluded.username,salt=excluded.salt,verifier=excluded.verifier,version=excluded.version`).bind(target.id,username,row.salt,row.verifier,revision),
+  db.prepare('DELETE FROM ops_sessions WHERE employee_id=? AND digest<>? AND version<? AND EXISTS(SELECT 1 FROM ops_auth WHERE employee_id=? AND version=?)').bind(target.id,digest,revision,target.id,revision)
+ ];
+ if(self) statements.push(db.prepare('UPDATE ops_sessions SET version=? WHERE digest=? AND EXISTS(SELECT 1 FROM ops_auth WHERE employee_id=? AND version=?)').bind(revision,digest,target.id,revision));
+ const result=await db.batch(statements);
+ if(!result[0].meta.changes||!result[1].meta.changes)return reply(blank(),409);
+ return reply({ok:true,username});
+}
+const permissions={
+ tasks:['create_task'],scheduledExecutions:['schedule_planned_program','edit_program','approve_program'],
+ customPrograms:['create_program','edit_program'],customOccurrences:['create_program','edit_program'],
+ fieldVisits:['conduct_field_visit'],fieldVisitClaims:['manage_field_visitors'],fieldVisitEvaluators:['manage_field_visitors'],
+ exceptionRequests:['submit_exception','give_opinion','approve_exception'],students:['create_resource'],
+ supervisionDuties:['edit_supervision'],supervisionInstructions:['edit_supervision'],supervisionCriteria:['edit_supervision'],
+ supervisionByLeaderAndPeriod:['edit_supervision'],supervisionLeaders:['edit_supervision'],supervisionSportsByStage:['edit_supervision'],
+ occurrenceUpdates:['edit_program','schedule_planned_program'],changedCatalogMap:['edit_program'],
+ periods:['edit_timetable'],venues:['create_resource'],scopes:['create_resource'],programTypes:['edit_plan'],
+ departments:['edit_org_structure'],administrations:['edit_org_structure'],teacherClassLinkOverrides:['manage_permissions'],
+ conflictRules:['edit_plan'],approvedPlanVersion:['approve_plan_version'],importBatches:['edit_plan'],
+ commitmentOverrides:['approve_exception'],deletedItems:['delete_operational_data','restore_deleted'],
+ removedProgramIds:['delete_program'],removedOccurrenceIds:['delete_plan']
+};
+export function filteredState(actor,input,previous) {
+ const out={};
+ for(const [key,allowed] of Object.entries(permissions)) {
+  if(!Object.hasOwn(input,key)||!allowed.some(p=>permitted(actor,p))) continue;
+  const val=input[key];
+  if(JSON.stringify(val)===JSON.stringify(previous[key]))continue;
+  if(Array.isArray(previous[key])&&!Array.isArray(val))continue;
+  if(key==='deletedItems'){
+    if(!Array.isArray(val)||actor.role!=='full_admin')continue;
+  }
+  if(actor.accessScope!=='system'&&actor.accessScope!=='club'&&actor.role!=='full_admin'&&Array.isArray(val)){
+    if(['tasks','customPrograms','customOccurrences','scheduledExecutions','exceptionRequests'].includes(key)){
+      out[key]=val.filter(v=>v&&((actor.departmentId&&v.departmentId===actor.departmentId)||v.createdByEmployeeId===actor.id));
+      continue;
+    }
+  }
+  out[key]=val;
+ }
+ return safeguard(out);
+}

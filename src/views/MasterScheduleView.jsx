@@ -1,6 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import { Calendar, Filter, LayoutGrid, List, Plus, Shield } from 'lucide-react';
 import { useOps } from '../engine/store';
+import {createSwapButton} from '../timetable/SwapButton.js';
+import '../timetable/swap.css';
 import { hasPermission } from '../engine/permissions';
 import {
   WORK_DAYS_AR,
@@ -18,6 +20,8 @@ import { OperationalFileCard } from '../components/OperationalFilesToolbar';
  * Combines Weekly Recurring Commitments + Supervision + Scheduled Department Programs + Approved Exceptions
  * Strictly Read-Only for regular employees unless permitted!
  */
+const SwapButton = createSwapButton(React, useOps);
+
 export default function MasterScheduleView({ onOpenScheduleModal, onOpenDetailModal }) {
   const { state, currentUser, activeGlobalWeek, setActiveGlobalWeek } = useOps();
 
@@ -249,6 +253,7 @@ export default function MasterScheduleView({ onOpenScheduleModal, onOpenDetailMo
 
   return (
     <div className="view-anim" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      <div><SwapButton /></div>
       {canCreateProgram && <OperationalFileCard fileType="schedule" compact />}
 
       {/* Header */}

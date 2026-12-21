@@ -195,7 +195,7 @@ export default function ChangeOwnCredentialsModal({ isOpen, onClose, fromLoginSc
                 type={showPwd ? 'text' : 'password'}
                 className="form-input"
                 style={{ width: '100%', height: 42, paddingLeft: 40, fontWeight: 700 }}
-                placeholder="أدخل كلمة المرور الحالية (الافتراضية: Traof@2026)"
+                placeholder="أدخل كلمة المرور الحالية"
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
                 required

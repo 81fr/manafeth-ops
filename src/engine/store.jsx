@@ -1,3 +1,6 @@
+import { cloud } from '../cloudApi.js';
+import { clean } from '../timetable/gateway.js';
+import { project, active } from '../timetable/roster.js';
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import masterSeed from '../data/masterSeed.json';
 import { supabase } from '../supabaseClient';
@@ -58,7 +61,7 @@ function safeLoadStorage(key, fallback = null) {
 
 function safeSaveStorage(key, value) {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    localStorage.setItem(key, JSON.stringify(key === LOCAL_STORAGE_KEY ? clean(value) : value));
     return true;
   } catch (e) {
     console.warn(`LocalStorage save warning (${key}):`, e);
@@ -282,7 +285,7 @@ function buildInitialNotifications(seed) {
 function loadLocalOverlay() {
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    return raw ? clean(JSON.parse(raw)) : null;
   } catch {
     return null;
   }
@@ -526,24 +529,16 @@ const DEFAULT_EVAL_SETTINGS = {
 };
 
 export function OpsProvider({ children }) {
-  // Current authenticated user session (strictly via username + password)
-  const [rawSessionUser, setRawSessionUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem(SESSION_USER_KEY);
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
-
-  // Server-issued secure session token for evaluation RPCs (14h expiry)
-  const [sessionToken, setSessionToken] = useState(() => {
-    try {
-      return localStorage.getItem(SESSION_TOKEN_KEY) || null;
-    } catch {
-      return null;
-    }
-  });
+  // Session identity is validated by the Worker. The token never enters localStorage.
+  const [rawSessionUser, setRawSessionUser] = useState(null);
+  const [sessionToken, setSessionToken] = useState(null);
+  useEffect(() => {
+    const clear = () => { setRawSessionUser(null); setSessionToken(null); };
+    localStorage.removeItem(SESSION_USER_KEY);
+    localStorage.removeItem(SESSION_TOKEN_KEY);
+    window.addEventListener('ops-session-ended', clear);
+    return () => window.removeEventListener('ops-session-ended', clear);
+  }, []);
 
   // Mutable overlay state (merged on top of masterSeed)
   const [overlay, setOverlay] = useState(() => {
@@ -685,7 +680,7 @@ export function OpsProvider({ children }) {
 
   // Cloud Initial Load, Fast Background Sync (Cloudflare D1 Primary + Optional Supabase Fallback)
   useEffect(() => {
-    if (!isCloudApiEnabled && !supabase) return;
+    if (!rawSessionUser?.employeeId || rawSessionUser.employeeId !== cloud.id) return;
     let mounted = true;
 
     async function pullFromCloud() {
@@ -1084,7 +1079,7 @@ export function OpsProvider({ children }) {
       if (channel && supabase) supabase.removeChannel(channel);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [rawSessionUser?.employeeId]);
 
   // Push overlay to Cloud (Cloudflare D1 primary / Supabase fallback) + IMMEDIATE synchronous local persistence
   const commitOverlay = useCallback((updater, actorName = 'مستخدم النظام') => {
@@ -1318,7 +1313,8 @@ export function OpsProvider({ children }) {
       supervisionLeaders: overlay.supervisionLeaders || masterSeed.supervisionLeaders,
       supervisionSportsByStage: overlay.supervisionSportsByStage || masterSeed.supervisionSportsByStage,
       supervisionByLeaderAndPeriod: overlay.supervisionByLeaderAndPeriod || masterSeed.supervisionByLeaderAndPeriod,
-      weeklyCommitments: overlay.weeklyCommitments || masterSeed.weeklyCommitments,
+      ...project(masterSeed, overlay.weeklyCommitments || masterSeed.weeklyCommitments,
+        cloud.plan || overlay.timetableDec2026, overlay.teacherClassLinkOverrides),
       programsCatalog,
       plannedOccurrences: [...customOccurrences, ...baseOccurrences],
       scheduledExecutions: overlay.scheduledExecutions || [],
@@ -1340,14 +1336,9 @@ export function OpsProvider({ children }) {
 
   // Reactive Current User Session: Auto-updates whenever employee record, permissions, or org structure changes (Req #12 & #51)
   const currentUser = useMemo(() => {
-    if (!rawSessionUser) return null;
-    const emp = fullState.employees.find(
-      (e) =>
-        e.id === rawSessionUser.employeeId ||
-        (rawSessionUser.username && (e.username || '').toLowerCase() === rawSessionUser.username.toLowerCase())
-    );
-    if (!emp) return null;
-    if (emp.accountStatus === 'غير نشط') return null;
+    if (!rawSessionUser || rawSessionUser.employeeId !== cloud.id) return null;
+    const emp = fullState.employees.find(e => e.id === rawSessionUser.employeeId);
+    if (!active(emp)) return null;
     return buildUserSessionFromEmployeeRecord(emp, fullState);
   }, [rawSessionUser, fullState]);
 
@@ -1358,10 +1349,7 @@ export function OpsProvider({ children }) {
       try {
         localStorage.removeItem(SESSION_USER_KEY);
       } catch {}
-    } else if (currentUser) {
-      try {
-        localStorage.setItem(SESSION_USER_KEY, JSON.stringify(currentUser));
-      } catch {}
+      cloud.logout();
     }
   }, [rawSessionUser, currentUser]);
 
@@ -1380,86 +1368,10 @@ export function OpsProvider({ children }) {
         return { ok: false, error: 'يرجى إدخال اسم المستخدم وكلمة المرور.' };
       }
 
-      const localMatchEmp = fullState.employees.find(
-        (e) => (e.username || '').toLowerCase() === cleanUsername
-      );
-      const expectedLocalPwd = localMatchEmp
-        ? localMatchEmp.customPassword || (cleanUsername === 'admin' ? 'Admin@2026' : 'Traof@2026')
-        : cleanUsername === 'admin'
-        ? 'Admin@2026'
-        : 'Traof@2026';
-      const isLocalCredentialsValid = Boolean(localMatchEmp && password === expectedLocalPwd);
-
-      let verifiedEmpId = isLocalCredentialsValid ? localMatchEmp.id : null;
-
-      if (supabase) {
-        try {
-          const [loginRes, sessRes] = await Promise.all([
-            supabase.rpc('manafeth_verify_login', {
-              p_username: cleanUsername,
-              p_password: password,
-            }),
-            supabase.rpc('manafeth_issue_session', {
-              p_username: cleanUsername,
-              p_password: password,
-            }),
-          ]);
-
-          if (loginRes.data && !loginRes.error) {
-            if (loginRes.data.ok && loginRes.data.employeeId) {
-              verifiedEmpId = loginRes.data.employeeId;
-            } else if (!isLocalCredentialsValid) {
-              return {
-                ok: false,
-                error: loginRes.data.message || loginRes.data.error || 'اسم المستخدم أو كلمة المرور غير صحيحة.',
-              };
-            } else if (isLocalCredentialsValid && localMatchEmp) {
-              // Sync updated local username/password to Supabase
-              supabase
-                .rpc('manafeth_upsert_account', {
-                  p_employee_id: localMatchEmp.id,
-                  p_username: cleanUsername,
-                  p_password: password,
-                  p_status: localMatchEmp.accountStatus || 'نشط',
-                  p_actor: localMatchEmp.name,
-                })
-                .then(() => {});
-            }
-          } else if (loginRes.error) {
-            console.warn('Auth RPC fallback warning:', loginRes.error.message);
-          }
-
-          if (sessRes.data && !sessRes.error && sessRes.data.ok && sessRes.data.token) {
-            setSessionToken(sessRes.data.token);
-            try {
-              localStorage.setItem(SESSION_TOKEN_KEY, sessRes.data.token);
-            } catch {}
-          }
-        } catch (err) {
-          console.warn('Network offline login fallback:', err.message);
-        }
-      }
-
-      const emp = fullState.employees.find((e) =>
-        verifiedEmpId ? e.id === verifiedEmpId : (e.username || '').toLowerCase() === cleanUsername
-      );
-
-      if (!emp) {
-        return { ok: false, error: 'اسم المستخدم أو كلمة المرور غير صحيحة.' };
-      }
-
-      if (emp.accountStatus === 'غير نشط') {
-        return { ok: false, error: 'هذا الحساب غير نشط حاليًا. يرجى مراجعة مدير النظام.' };
-      }
-
-      // Offline fallback check if RPC could not be reached
-      if (!verifiedEmpId) {
-        const expectedOfflinePwd = emp.customPassword || (cleanUsername === 'admin' ? 'Admin@2026' : 'Traof@2026');
-        if (password !== expectedOfflinePwd) {
-          return { ok: false, error: 'اسم المستخدم أو كلمة المرور غير صحيحة.' };
-        }
-      }
-
+      const result = await cloud.login(cleanUsername, password, masterSeed.employees);
+      if (!result.ok) return result;
+      const emp = result.employee;
+      setOverlay(old => ({ ...old, employees:result.employees, timetableDec2026:cloud.plan }));
       const sessionObj = buildUserSessionFromEmployeeRecord(emp, fullState);
       setRawSessionUser(sessionObj);
       // Reload any persisted local evaluations on login so nothing is ever lost between sessions
@@ -1479,7 +1391,7 @@ export function OpsProvider({ children }) {
           localStorage.setItem('manafeth_ops_prev_visit_iso', prevVisit);
         }
         localStorage.setItem(lastVisitKey, new Date().toISOString());
-        localStorage.setItem(SESSION_USER_KEY, JSON.stringify(sessionObj));
+
       } catch {}
 
       appendAudit({
@@ -1511,6 +1423,7 @@ export function OpsProvider({ children }) {
         summary: `سجّل «${currentUser.name}» الخروج من المنصة.`,
       });
     }
+    cloud.logout();
     if (sessionToken && supabase) {
       try {
         supabase.rpc('manafeth_revoke_session', { p_token: sessionToken }).then(() => {}, () => {});
@@ -2572,28 +2485,12 @@ export function OpsProvider({ children }) {
         isOpinionGiver: Boolean(mergedPermissions.give_opinion),
         isApprover: Boolean(mergedPermissions.approve_exception),
         assignedScopes: payload.assignedScopes || existingEmp?.assignedScopes || [],
-        customPassword: payload.newPassword
-          ? String(payload.newPassword).trim()
-          : existingEmp?.customPassword || (cleanUsername === 'admin' ? 'Admin@2026' : 'Traof@2026'),
         sourceFiles: existingEmp?.sourceFiles || ['إعدادات الموظفين والحسابات v2.0'],
         updatedAt: nowIso,
       };
 
-      // Sync credentials to Supabase secure accounts table
-      if (supabase) {
-        const pwdToSet = payload.newPassword ? String(payload.newPassword).trim() : !existingEmp ? 'Traof@2026' : null;
-        try {
-          await supabase.rpc('manafeth_upsert_account', {
-            p_employee_id: empRecord.id,
-            p_username: cleanUsername,
-            p_password: pwdToSet,
-            p_status: empRecord.accountStatus,
-            p_actor: actorName,
-          });
-        } catch (err) {
-          console.warn('Supabase account sync fallback:', err.message);
-        }
-      }
+      const saved = await cloud.credentials({ action:'manage', employee:empRecord, newPassword:payload.newPassword });
+      if (!saved.ok) return saved;
 
       commitOverlay((prev) => {
         const nextEmployees = existingEmp
@@ -2670,180 +2567,24 @@ export function OpsProvider({ children }) {
   // =========================================================================
   // WORKFLOW 7B: Employee Self-Service Credentials Change (تغيير اسم المستخدم وكلمة المرور من خلال الموظف)
   // =========================================================================
-  const updateOwnCredentials = useCallback(
-    async ({ employeeId, currentUsername, currentPassword, newUsername, newPassword }) => {
-      const nowIso = new Date().toISOString();
-      const targetEmp = fullState.employees.find((e) => {
-        if (employeeId && e.id === employeeId) return true;
-        if (currentUser?.employeeId && !currentUsername && e.id === currentUser.employeeId) return true;
-        if (currentUsername && (e.username || '').toLowerCase() === String(currentUsername).trim().toLowerCase()) return true;
-        return false;
-      });
+  const updateOwnCredentials = useCallback(async ({employeeId,currentPassword,newUsername,newPassword}) => {
+    if (!currentUser || (employeeId && employeeId !== currentUser.employeeId)) {
+      return {ok:false,error:'يرجى تسجيل الدخول بحسابك.'};
+    }
+    const result = await cloud.credentials({action:'self',currentPassword,newUsername,newPassword});
+    if (!result.ok) return result;
+    const emp = fullState.employees.find(row => row.id === currentUser.employeeId);
+    const updated = { ...emp, username:result.username };
+    setOverlay(old => ({ ...old, employees:old.employees.map(e=>e.id===updated.id?updated:e) }));
+    return {ok:true,employee:updated};
+  },[currentUser,fullState.employees]);
 
-      if (!targetEmp) {
-        return { ok: false, error: 'تعذر العثور على حساب الموظف المطلوب.' };
-      }
+  const saveTimetableSwap = useCallback(async (a,b,revision) => {
+    const saved = await cloud.swap(a,b,revision,currentUser,fullState.employees);
+    if (saved.ok) setOverlay(old => ({...old,timetableDec2026:saved.plan}));
+    return saved;
+  },[currentUser,fullState.employees]);
 
-      const oldUsername = (targetEmp.username || '').toLowerCase();
-      const expectedCurrentPwd =
-        targetEmp.customPassword || (oldUsername === 'admin' ? 'Admin@2026' : 'Traof@2026');
-
-      if (!currentPassword || String(currentPassword) !== String(expectedCurrentPwd)) {
-        return { ok: false, error: 'كلمة المرور الحالية غير صحيحة.' };
-      }
-
-      const cleanNewUsername = String(newUsername || targetEmp.username || '')
-        .trim()
-        .toLowerCase();
-      if (!cleanNewUsername || cleanNewUsername.length < 2) {
-        return { ok: false, error: 'يرجى إدخال اسم مستخدم صالح (حرفين على الأقل).' };
-      }
-
-      // Check duplicate username across other employees
-      const dupEmp = fullState.employees.find(
-        (e) => e.id !== targetEmp.id && (e.username || '').toLowerCase() === cleanNewUsername
-      );
-      if (dupEmp) {
-        return {
-          ok: false,
-          error: `اسم المستخدم (${cleanNewUsername}) مستخدم بالفعل للموظف «${dupEmp.name}». يرجى اختيار اسم مستخدم آخر.`,
-        };
-      }
-
-      const cleanNewPwd = newPassword && String(newPassword).trim() ? String(newPassword).trim() : expectedCurrentPwd;
-      if (cleanNewPwd.length < 4) {
-        return { ok: false, error: 'كلمة المرور الجديدة يجب أن تكون 4 أحرف أو أرقام على الأقل.' };
-      }
-
-      const updatedEmp = {
-        ...targetEmp,
-        username: cleanNewUsername,
-        customPassword: cleanNewPwd,
-        passwordUpdatedAt: nowIso,
-        updatedAt: nowIso,
-      };
-
-      if (supabase) {
-        try {
-          await supabase.rpc('manafeth_upsert_account', {
-            p_employee_id: updatedEmp.id,
-            p_username: cleanNewUsername,
-            p_password: cleanNewPwd,
-            p_status: updatedEmp.accountStatus || 'نشط',
-            p_actor: updatedEmp.name,
-          });
-        } catch (err) {
-          console.warn('Self credentials sync fallback:', err.message);
-        }
-      }
-
-      commitOverlay((prev) => ({
-        ...prev,
-        employees: prev.employees.map((e) => (e.id === updatedEmp.id ? updatedEmp : e)),
-      }), updatedEmp.name);
-
-      // If this employee is currently logged in, update active session immediately
-      if (currentUser?.employeeId === updatedEmp.id) {
-        const nextSession = buildUserSessionFromEmployeeRecord(updatedEmp, {
-          ...fullState,
-          employees: fullState.employees.map((e) => (e.id === updatedEmp.id ? updatedEmp : e)),
-        });
-        setRawSessionUser(nextSession);
-        try {
-          localStorage.setItem(SESSION_USER_KEY, JSON.stringify(nextSession));
-        } catch {}
-      }
-
-      appendAudit({
-        actorName: updatedEmp.name,
-        actorUsername: cleanNewUsername,
-        actorRole: updatedEmp.customRoleLabel || 'موظف',
-        actionType: 'تحديث الموظف لاسم المستخدم وكلمة المرور',
-        entityType: 'employee_credentials',
-        entityId: updatedEmp.id,
-        entityTitle: `${updatedEmp.name} (@${cleanNewUsername})`,
-        summary: `قام الموظف «${updatedEmp.name}» بتحديث بيانات دخوله الشخصية (اسم المستخدم: @${oldUsername} ← @${cleanNewUsername}).`,
-        previousValue: { username: oldUsername },
-        newValue: { username: cleanNewUsername, passwordUpdated: Boolean(newPassword) },
-      });
-
-      return { ok: true, employee: updatedEmp };
-    },
-    [fullState, currentUser, commitOverlay, appendAudit]
-  );
-
-  const bulkUpdateEmployeeCredentialsFromImport = useCallback(
-    async (importedRows = []) => {
-      if (!Array.isArray(importedRows) || importedRows.length === 0) {
-        return { ok: false, error: 'الملف المرفوع لا يحتوي على بيانات صالحة.' };
-      }
-      const actorName = currentUser?.name || 'مدير النظام';
-      const nowIso = new Date().toISOString();
-      let updatedCount = 0;
-
-      const nextEmployees = fullState.employees.map((emp) => {
-        const cleanEmpName = String(emp.name || '').trim();
-        const matchRow = importedRows.find((r) => {
-          const rId = String(r['الرقم الوظيفي'] || r.id || '').trim();
-          const rName = String(r['اسم الموظف'] || r.name || '').trim();
-          return (rId && rId === emp.id) || (rName && rName === cleanEmpName);
-        });
-        if (!matchRow) return emp;
-
-        const newU = String(
-          matchRow['اسم المستخدم (Username)'] ||
-            matchRow['اسم المستخدم'] ||
-            matchRow.username ||
-            emp.username ||
-            ''
-        )
-          .trim()
-          .toLowerCase();
-        const newP = String(
-          matchRow['كلمة المرور (Password)'] ||
-            matchRow['كلمة المرور'] ||
-            matchRow['كلمة السر'] ||
-            matchRow.password ||
-            emp.customPassword ||
-            (newU === 'admin' ? 'Admin@2026' : 'Traof@2026')
-        ).trim();
-
-        if (!newU) return emp;
-        updatedCount++;
-        return {
-          ...emp,
-          username: newU,
-          customPassword: newP,
-          updatedAt: nowIso,
-        };
-      });
-
-      if (updatedCount === 0) {
-        return { ok: false, error: 'لم يتم العثور على موظفين مطابقين في الملف المرفوع.' };
-      }
-
-      commitOverlay((prev) => ({
-        ...prev,
-        employees: nextEmployees,
-      }), actorName);
-
-      appendAudit({
-        actorName,
-        actorUsername: currentUser?.username || '',
-        actorRole: currentUser?.roleLabel || 'مدير النظام',
-        actionType: 'استيراد وتحديث أسماء المستخدمين وكلمات المرور',
-        entityType: 'employee_credentials_bulk',
-        entityId: `CRED-IMP-${Date.now()}`,
-        entityTitle: `تحديث بيانات دخول (${updatedCount}) موظفًا`,
-        summary: `تم استيراد وتحديث أسماء المستخدمين وكلمات المرور لعدد (${updatedCount}) موظفًا عبر ملف Excel.`,
-      });
-
-      return { ok: true, count: updatedCount };
-    },
-    [fullState.employees, currentUser, commitOverlay, appendAudit]
-  );
-
-  // =========================================================================
   // WORKFLOW 8: Organizational Structure (Administrations & Departments — Req #13-#16, #49)
   // =========================================================================
   const saveAdministration = useCallback(
@@ -4343,42 +4084,7 @@ export function OpsProvider({ children }) {
   // UNIFIED COMPREHENSIVE EVALUATION PLATFORM ENGINE (v3.0 — Dual Local + Cloud)
   // =========================================================================
 
-  // Helper: issue/verify a Supabase session token using customPassword or defaultPassword
-  const ensureServerEvalToken = useCallback(async () => {
-    if (!supabase) return null;
-    if (sessionToken) return sessionToken;
-    if (!currentUser?.username) return null;
-    if (Date.now() < cloudOfflineUntilRef.current) return null;
-    try {
-      const empRec = fullState.employees.find(
-        (e) => (e.username || '').toLowerCase() === currentUser.username.toLowerCase()
-      );
-      const pwd =
-        empRec?.customPassword ||
-        (currentUser.username.toLowerCase() === 'admin' ? 'Admin@2026' : 'Traof@2026');
-      const { data, error } = await supabase.rpc('manafeth_issue_session', {
-        p_username: currentUser.username,
-        p_password: pwd,
-      });
-      if (error && isNetworkFailureError(error.message)) {
-        cloudOfflineUntilRef.current = Date.now() + 30000;
-        return null;
-      }
-      if (!error && data?.ok && data.token) {
-        cloudOfflineUntilRef.current = 0;
-        setSessionToken(data.token);
-        try {
-          localStorage.setItem(SESSION_TOKEN_KEY, data.token);
-        } catch {}
-        return data.token;
-      }
-    } catch (err) {
-      if (isNetworkFailureError(err?.message)) {
-        cloudOfflineUntilRef.current = Date.now() + 30000;
-      }
-    }
-    return null;
-  }, [sessionToken, currentUser?.username, fullState.employees]);
+  const ensureServerEvalToken = useCallback(async () => sessionToken, [sessionToken]);
 
   // Helper: replay any locally-saved evaluations (syncStatus === 'local_pending') to Cloud
   const flushPendingEvaluationsToCloud = useCallback(
@@ -5643,7 +5349,7 @@ export function OpsProvider({ children }) {
     postponeFieldVisit,
     // Employee Self-Service & Bulk Credentials IO
     updateOwnCredentials,
-    bulkUpdateEmployeeCredentialsFromImport,
+    saveTimetableSwap,
   };
 
   return <OpsContext.Provider value={value}>{children}</OpsContext.Provider>;

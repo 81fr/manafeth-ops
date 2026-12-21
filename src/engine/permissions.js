@@ -1,3 +1,4 @@
+import { canSwap } from '../timetable/roster.js';
 // Granular Decoupled Permissions, Roles, Access Scopes & Automatic Org Context Engine (v2.0)
 
 export const ROLES_META = {
@@ -296,6 +297,7 @@ export function buildPresetPermissions(roleKey) {
 
 export function hasPermission(user, permKey) {
   if (!user) return false;
+  if (permKey === 'swap_academic_timetables') return canSwap(user);
   if (user.role === 'full_admin' || user.adminLevel === 'full_admin') return true;
   if (user.permissions && typeof user.permissions[permKey] === 'boolean') {
     return user.permissions[permKey];
@@ -432,7 +434,7 @@ export function buildUserSessionFromEmployeeRecord(emp, state) {
     adminLevel: emp.adminLevel || (normalizedRole === 'full_admin' ? 'full_admin' : emp.isAdmin ? 'custom_admin' : null),
     accessScope: emp.accessScope || roleMeta.defaultScope,
     accountStatus: emp.accountStatus || 'نشط',
-    permissions: mergedPermissions,
+    permissions: {...mergedPermissions,swap_academic_timetables:canSwap(emp)},
     isOpinionGiver: Boolean(emp.isOpinionGiver || mergedPermissions.give_opinion),
     isApprover: Boolean(emp.isApprover || mergedPermissions.approve_exception),
   };

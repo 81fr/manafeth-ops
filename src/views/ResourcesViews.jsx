@@ -52,7 +52,7 @@ export default function ResourcesViews({ activeSubTab = 'employees', onOpenDetai
     activeGlobalWeek,
     currentUser,
     manageEmployeeAccount,
-    bulkUpdateEmployeeCredentialsFromImport,
+
     saveStudent,
     saveResourceEntity,
     softDeleteEntity,
@@ -326,7 +326,7 @@ export default function ResourcesViews({ activeSubTab = 'employees', onOpenDetai
     }
   };
 
-  // Export all Employees Usernames & Passwords to Excel (.xlsx)
+  // Export the staff directory without credentials.
   const handleExportCredentialsExcel = () => {
     const rows = filteredEmployees.map((emp, idx) => {
       const roleMeta = ROLES_META[emp.role] || ROLES_META.employee;
@@ -335,7 +335,6 @@ export default function ResourcesViews({ activeSubTab = 'employees', onOpenDetai
         'فيصل كساب العتيبي'
       );
       const uName = (emp.username || '').trim();
-      const pwd = emp.customPassword || (uName.toLowerCase() === 'admin' ? 'Admin@2026' : 'Traof@2026');
       return {
         'م': idx + 1,
         'الرقم الوظيفي': emp.id,
@@ -344,7 +343,6 @@ export default function ResourcesViews({ activeSubTab = 'employees', onOpenDetai
         'المسمى الوظيفي': emp.jobTitle || 'موظف',
         'الدور والصلاحية': emp.customRoleLabel || roleMeta.label,
         'اسم المستخدم (Username)': uName,
-        'كلمة المرور (Password)': pwd,
         'حالة الحساب': emp.accountStatus || 'نشط',
       };
     });
@@ -362,36 +360,12 @@ export default function ResourcesViews({ activeSubTab = 'employees', onOpenDetai
       { wch: 14 },
     ];
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'بيانات_دخول_الموظفين');
-    XLSX.writeFile(wb, 'بيانات_دخول_موظفي_نادي_تراؤف.xlsx');
+    XLSX.utils.book_append_sheet(wb, ws, 'قائمة_الموظفين');
+    XLSX.writeFile(wb, 'قائمة_الموظفين.xlsx');
     setBannerMsg({
       type: 'teal',
-      text: `تم تصدير ملف إكسل بيانات الدخول (اسم المستخدم وكلمة المرور لعدد ${rows.length} موظفًا) بنجاح.`,
+      text: `تم تصدير قائمة الموظفين (عدد ${rows.length} موظفًا) بنجاح.`,
     });
-  };
-
-  // Import updated Usernames & Passwords from Excel
-  const handleImportCredentialsExcel = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    try {
-      const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: 'array' });
-      const sheetName = wb.SheetNames[0];
-      const rows = XLSX.utils.sheet_to_json(wb.Sheets[sheetName]);
-      const res = await bulkUpdateEmployeeCredentialsFromImport(rows);
-      if (res?.ok) {
-        setBannerMsg({
-          type: 'teal',
-          text: `تم استيراد وتحديث أسماء المستخدمين وكلمات المرور لعدد (${res.count}) موظفًا من ملف الإكسل بنجاح.`,
-        });
-      } else {
-        setBannerMsg({ type: 'warn', text: res?.error || 'تعذر قراءة بيانات الملف.' });
-      }
-    } catch (err) {
-      setBannerMsg({ type: 'warn', text: 'حدث خطأ أثناء قراءة ملف الإكسل.' });
-    }
   };
 
   const handleConfirmDelete = async (reason) => {
@@ -613,28 +587,11 @@ export default function ResourcesViews({ activeSubTab = 'employees', onOpenDetai
               className="btn btn-sm btn-secondary"
               style={{ fontWeight: 800, borderColor: 'rgba(16,185,129,0.4)', color: '#059669' }}
               onClick={handleExportCredentialsExcel}
-              title="تنزيل ملف إكسل يحتوي على اسم المستخدم وكلمة المرور لكل موظف"
+              title="تنزيل قائمة الموظفين وأسماء المستخدمين"
             >
               <Download size={14} />
-              <span>تصدير بيانات الدخول (Excel)</span>
+              <span>تصدير قائمة الموظفين</span>
             </button>
-
-            {(canEditEmployees || canManagePermissions) && (
-              <label
-                className="btn btn-sm btn-secondary"
-                style={{ fontWeight: 800, cursor: 'pointer', borderColor: 'rgba(59,130,246,0.4)', color: '#1d4ed8' }}
-                title="رفع ملف إكسل لتحديث أسماء المستخدمين وكلمات المرور"
-              >
-                <Upload size={14} />
-                <span>استيراد بيانات الدخول (Excel)</span>
-                <input
-                  type="file"
-                  accept=".xlsx,.xls,.csv"
-                  style={{ display: 'none' }}
-                  onChange={handleImportCredentialsExcel}
-                />
-              </label>
-            )}
 
             {canCreateEmployee && (
               <button
@@ -726,20 +683,6 @@ export default function ResourcesViews({ activeSubTab = 'employees', onOpenDetai
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 2 }}>
                           <span style={{ fontSize: '0.72rem', color: 'var(--brand-teal)', fontWeight: 800, direction: 'ltr' }}>
                             @{emp.username || emp.id.toLowerCase()}
-                          </span>
-                          <span
-                            style={{
-                              fontSize: '0.68rem',
-                              background: 'rgba(15,23,42,0.06)',
-                              color: 'var(--text-muted)',
-                              padding: '1px 6px',
-                              borderRadius: 4,
-                              fontWeight: 700,
-                              direction: 'ltr',
-                            }}
-                            title="كلمة المرور المعتمدة"
-                          >
-                            🔑 {emp.customPassword || ((emp.username || '').toLowerCase() === 'admin' ? 'Admin@2026' : 'Traof@2026')}
                           </span>
                         </div>
                       </td>

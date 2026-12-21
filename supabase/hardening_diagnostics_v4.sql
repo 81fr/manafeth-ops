@@ -13,7 +13,7 @@ create extension if not exists pgcrypto with schema extensions;
 -- ---------- A) hashed passwords ----------
 -- one-time migration of any legacy plaintext secrets to bcrypt
 update public.manafeth_ops_accounts
-   set password_secret = extensions.crypt(password_secret, extensions.gen_salt('bf', 8))
+   set password_secret = extensions.crypt(password_secret, extensions.gen_salt('bf', 12))
  where password_secret is not null and password_secret not like '$2%';
 
 create table if not exists public.manafeth_login_attempts (
@@ -47,7 +47,7 @@ begin
     if v_acc.password_secret like '$2%' then
       v_ok := (v_acc.password_secret = extensions.crypt(coalesce(p_password, ''), v_acc.password_secret));
     else
-      v_ok := (v_acc.password_secret = coalesce(p_password, ''));
+      v_ok := false;
     end if;
   end if;
 
@@ -114,11 +114,17 @@ declare
   v_clean_user text := trim(coalesce(p_username, ''));
   v_existing public.manafeth_ops_accounts%rowtype;
   v_conflict text;
-  v_is_admin boolean := true;
+  v_is_admin boolean := false;
   v_pwd text;
 begin
+  if coalesce(trim(p_token),'') = '' then
+    return jsonb_build_object('ok',false,'message','يلزم تسجيل الدخول.');
+  end if;
   if p_token is not null and trim(p_token) <> '' then
     v_me := public._eval_me(p_token);
+    if v_me.employee_id is null then
+      return jsonb_build_object('ok',false,'message','جلسة غير صالحة.');
+    end if;
     v_is_admin := v_me.can_manage or public._ops_emp_is_full_admin(v_me.employee_id);
     if not (v_is_admin
             or public._ops_emp_has_perm(v_me.employee_id, 'edit_employees')
@@ -135,7 +141,7 @@ begin
   if v_clean_user = '' then
     return jsonb_build_object('ok', false, 'message', 'اسم المستخدم مطلوب.');
   end if;
-  if p_password is not null and trim(p_password) <> '' and length(p_password) < 4 then
+  if p_password is not null and trim(p_password) <> '' and (length(p_password) < 12 or octet_length(p_password) > 72) then
     return jsonb_build_object('ok', false, 'message', 'كلمة المرور قصيرة جدًا.');
   end if;
 
@@ -150,19 +156,22 @@ begin
     update public.manafeth_ops_accounts set
       username = v_clean_user,
       password_secret = case when p_password is not null and trim(p_password) <> ''
-                             then extensions.crypt(p_password, extensions.gen_salt('bf', 8))
+                             then extensions.crypt(p_password, extensions.gen_salt('bf', 12))
                              else v_existing.password_secret end,
       account_status = coalesce(p_status, v_existing.account_status),
       updated_by = v_caller_name, updated_at = now()
     where employee_id = p_employee_id;
   else
-    v_pwd := case when p_password is not null and trim(p_password) <> '' then p_password else 'Traof@2026' end;
+    if coalesce(trim(p_password),'') = '' then
+      return jsonb_build_object('ok',false,'message','يلزم تعيين كلمة مرور مستقلة.');
+    end if;
+    v_pwd := p_password;
     insert into public.manafeth_ops_accounts(employee_id, username, password_secret, account_status, updated_by, updated_at)
-    values (p_employee_id, v_clean_user, extensions.crypt(v_pwd, extensions.gen_salt('bf', 8)),
+    values (p_employee_id, v_clean_user, extensions.crypt(v_pwd, extensions.gen_salt('bf', 12)),
             coalesce(p_status, 'نشط'), v_caller_name, now());
   end if;
 
-  if coalesce(p_status, 'نشط') <> 'نشط' then
+  if coalesce(p_status, 'نشط') <> 'نشط' or coalesce(p_password, '') <> '' then
     update public.manafeth_ops_sessions set revoked = true where employee_id = p_employee_id;
   end if;
   return jsonb_build_object('ok', true, 'employeeId', p_employee_id, 'username', v_clean_user,

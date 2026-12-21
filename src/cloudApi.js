@@ -1,46 +1,14 @@
+import {createGateway} from './timetable/gateway.js';
 export const CLOUD_API_URL = (
   import.meta.env.VITE_CLOUDFLARE_API_URL || 'https://manafeth-ops-api.fislll70.workers.dev'
 ).replace(/\/+$/, '');
 
 export const isCloudApiEnabled = Boolean(CLOUD_API_URL);
 
-async function requestJson(path, options = {}, timeoutMs = 8000) {
-  if (!CLOUD_API_URL) {
-    return { ok: false, error: 'Cloud API URL not configured' };
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(`${CLOUD_API_URL}${path}`, {
-      ...options,
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(options.headers || {}),
-      },
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok) {
-      return { ok: false, error: data?.error || `HTTP ${res.status}`, status: res.status };
-    }
-    return data || { ok: true };
-  } catch (err) {
-    return { ok: false, error: err?.name === 'AbortError' ? 'انتهت مهلة الاتصال بالسحابة' : err?.message || 'تعذر الاتصال بالسحابة' };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-export function fetchCloudBootstrap() {
-  return requestJson(`/api/bootstrap?t=${Date.now()}`, { method: 'GET', cache: 'no-store' }, 9000);
-}
-
-export function saveCloudState(payload, updatedBy = 'مستخدم النظام', replaceExact = false) {
-  return requestJson('/api/state', {
-    method: 'POST',
-    body: JSON.stringify({ payload, updatedBy, replaceExact }),
-  });
-}
+export const cloud = createGateway(CLOUD_API_URL);
+export const fetchCloudBootstrap = cloud.bootstrap;
+export const saveCloudState = cloud.saveState;
+const requestJson = cloud.request;
 
 export function saveCloudEvaluationsBatch(items = [], updatedBy = 'مستخدم النظام') {
   return requestJson('/api/evaluations/batch', {

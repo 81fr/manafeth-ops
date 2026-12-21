@@ -1,0 +1,23 @@
+.ts-dialog{color:var(--text-main,#173a4f);background:var(--card-bg,#fff);border:1px solid var(--border,#d9e4e6);border-radius:20px;width:min(600px,94vw);max-height:90dvh;overflow:auto;padding:0;margin:auto;box-shadow:0 15px 60px #102e4955;font:inherit;text-align:right}
+.ts-dialog::backdrop{background:#102d44a6}
+.ts-inner{padding:clamp(16px,4vw,26px);display:grid;gap:16px}
+.ts-inner h2,.ts-inner p{margin:0;line-height:1.65}
+.ts-inner h2{font-size:1.22rem;color:var(--brand-ink,#123849)}
+.ts-inner p,.ts-preview{font-size:.91rem}
+.ts-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px}
+.ts-label,.ts-result{display:grid;gap:6px;min-width:0}
+.ts-label{font-weight:700;font-size:.9rem}
+.ts-label select{font-size:16px;min-width:0;width:100%;min-height:44px}
+.ts-preview{display:grid;gap:10px;border-radius:14px;background:#00a59b0b;border:1px solid #00a59b44;padding:14px}
+.ts-result{border-top:1px solid #00a59b42;padding-top:10px}
+.ts-result span,.ts-ok{color:#08756c;font-weight:800}
+.ts-result small{line-height:1.65;font-size:.84rem}
+.ts-actions{display:flex;flex-wrap:wrap;gap:10px}
+.ts-actions button,.ts-trigger{line-height:1.6;font-weight:700}
+.ts-actions button{min-height:44px}
+.ts-actions button:disabled{opacity:.55;cursor:not-allowed}
+.ts-alert{color:#a13f12;font-weight:700}
+.dark-mode .ts-dialog{background:#122b3b;color:#f1f6f9}
+.dark-mode .ts-result span,.dark-mode .ts-ok{color:#68e6d4}
+.dark-mode .ts-alert{color:#ffca88}
+@media print{.ts-trigger,.ts-dialog{display:none!important}}

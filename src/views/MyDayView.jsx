@@ -8,9 +8,13 @@ import {
   BookOpen,
 } from 'lucide-react';
 import { useOps } from '../engine/store';
+import {createSwapButton} from '../timetable/SwapButton.js';
+import '../timetable/swap.css';
 import { WORK_DAYS_AR, getDatesForGlobalWeek, formatTime12Ar } from '../engine/dateUtils';
 import { getEmployeeDailyChronologicalSchedule } from '../engine/conflictEngine';
 import { StatusBadge, DepartmentPill } from '../components/StatusBadge';
+
+const SwapButton = createSwapButton(React, useOps);
 
 export default function MyDayView({ onOpenDetailModal }) {
   const { state, currentUser, activeGlobalWeek } = useOps();
@@ -73,6 +77,7 @@ export default function MyDayView({ onOpenDetailModal }) {
 
   return (
     <div className="view-anim" style={{ display: 'flex', flexDirection: 'column', gap: '1.1rem' }}>
+      <div><SwapButton /></div>
       {/* Employee Header Banner */}
       <div
         className="card"

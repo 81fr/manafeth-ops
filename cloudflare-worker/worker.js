@@ -1,7 +1,12 @@
+import {authenticate,login,getPlan,swap,credentials,safeguard,permitted,filteredState} from './access.js';
+
+const ORIGIN='https://81fr.github.io';
 const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Origin': ORIGIN,
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'X-Content-Type-Options':'nosniff',
+  'Vary':'Origin',
   'Access-Control-Max-Age': '86400',
 };
 
@@ -100,51 +105,54 @@ function mergeStatePayload(existingPayload, incomingPayload) {
 
 export default {
   async fetch(request, env) {
-    if (request.method === 'OPTIONS') {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
-    }
-
-    const url = new URL(request.url);
-    const path = url.pathname;
-
+    const origin = request.headers.get('Origin');
+    const denied = status => jsonResponse({ok:false,error:'تعذر تنفيذ الطلب.'},status);
+    if (origin && origin!==ORIGIN) return denied(403);
+    if (request.method==='OPTIONS')return new Response(null,{status:204,headers:CORS_HEADERS});
+    const path=new URL(request.url).pathname;
+    const post=request.method==='POST';
+    if(!post && request.method!=='GET')return denied(405);
     try {
-      if (request.method === 'GET' && path === '/api/health') {
-        const [stCount, evCount, audCount, ntfCount] = await Promise.all([
-          env.DB.prepare('SELECT COUNT(*) AS c FROM ops_state').first(),
-          env.DB.prepare('SELECT COUNT(*) AS c FROM evaluations WHERE is_deleted = 0').first(),
-          env.DB.prepare('SELECT COUNT(*) AS c FROM audit_logs').first(),
-          env.DB.prepare('SELECT COUNT(*) AS c FROM notifications').first(),
-        ]);
-        return jsonResponse({
-          ok: true,
-          backend: 'cloudflare-d1',
-          now: new Date().toISOString(),
-          counts: {
-            states: stCount?.c || 0,
-            evaluations: evCount?.c || 0,
-            auditLogs: audCount?.c || 0,
-            notifications: ntfCount?.c || 0,
-          },
-        });
+      if (!post && path==='/api/health')return jsonResponse({ok:true,backend:'cloudflare-d1',authVersion:2});
+      let body={};
+      if(post){
+        if(!/^application\/json(?:;|$)/i.test(request.headers.get('content-type')||''))return denied(415);
+        const limit=path==='/api/login'?2048:path==='/api/state'?1900000:700000;
+        if(Number(request.headers.get('Content-Length')||0)>limit)return denied(413);
+        const bytes=await request.arrayBuffer();
+        if(bytes.byteLength>limit)return denied(413);
+        try {body=JSON.parse(new TextDecoder().decode(bytes));} catch{return denied(400);}
+        if(!body||Array.isArray(body)||typeof body!=='object')return denied(400);
       }
-
+      if(post&&path==='/api/login')return await login(env.DB,request,body,jsonResponse);
+      const ctx=await authenticate(request,env.DB);
+      if(!ctx)return denied(401);
+      const {actor,state}=ctx;
+      if(post && path==='/api/logout'){
+        await env.DB.prepare('DELETE FROM ops_sessions WHERE digest=?').bind(ctx.digest).run();
+        return jsonResponse({ok:true});
+      }
+      if(post && path==='/api/timetable/swap')return await swap(env.DB,ctx,body,jsonResponse);
+      if(post && path==='/api/credentials')return await credentials(env.DB,ctx,body,jsonResponse);
+      body=safeguard(body);
       if (request.method === 'GET' && path === '/api/bootstrap') {
-        const [stRow, evRows, audRows, ntfRows] = await Promise.all([
-          env.DB.prepare('SELECT payload, updated_by, updated_at FROM ops_state WHERE doc_key = ?')
-            .bind('ops_overlay_v1')
-            .first(),
+        const [evRows,audRows,ntfRows,plan,roster]=await Promise.all([
           env.DB.prepare('SELECT payload FROM evaluations ORDER BY updated_at DESC LIMIT 3000').all(),
-          env.DB.prepare('SELECT payload FROM audit_logs ORDER BY timestamp DESC LIMIT 350').all(),
+          permitted(actor,'view_audit_logs')?env.DB.prepare('SELECT payload FROM audit_logs ORDER BY timestamp DESC LIMIT 350').all():{results:[]},
           env.DB.prepare('SELECT payload FROM notifications ORDER BY created_at DESC LIMIT 150').all(),
+          getPlan(env.DB,state),
+          env.DB.prepare('SELECT id,name FROM ops_directory').all()
         ]);
-
-        let statePayload = null;
-        if (stRow?.payload) {
-          try {
-            statePayload = JSON.parse(stRow.payload);
-          } catch {}
+        const wide=actor.role==='full_admin'||actor.accessScope==='club'||actor.accessScope==='system';
+        const mine=item=>item.evaluatorEmployeeId===actor.id||item.evaluatedEmployeeId===actor.id;
+        const relevant=item=>wide||mine(item)||(actor.accessScope==='department'&&actor.departmentId&&item.departmentId===actor.departmentId);
+        const statePayload={...state,timetableDec2026:plan};
+        if(!wide){
+          statePayload.fieldVisits=(statePayload.fieldVisits||[]).filter(relevant);
+          statePayload.tasks=(statePayload.tasks||[]).filter(t=>relevant(t)||t.assignedToEmployeeId===actor.id||t.createdByEmployeeId===actor.id);
+          statePayload.deletedItems=(statePayload.deletedItems||[]).map(({id,entityId,entityType,isRestored})=>({id,entityId,entityType,isRestored}));
+          delete statePayload.versionSnapshots;delete statePayload.localEvaluations;
         }
-
         const evaluations = (evRows?.results || [])
           .map((r) => {
             try {
@@ -175,68 +183,40 @@ export default {
           })
           .filter(Boolean);
 
-        return jsonResponse({
-          ok: true,
-          backend: 'cloudflare-d1',
-          state: statePayload,
-          stateUpdatedAt: stRow?.updated_at || null,
-          evaluations,
-          auditLogs,
-          notifications,
-          serverTime: new Date().toISOString(),
-        });
+        return jsonResponse(safeguard({
+          ok:true,backend:'cloudflare-d1',authVersion:2,plan,
+          directory:roster.results||[],state:statePayload,stateUpdatedAt:ctx.version,
+          evaluations:evaluations.filter(relevant),auditLogs,
+          notifications:notifications.filter(n=>
+            (!n.targetEmployeeId||n.targetEmployeeId===actor.id)&&
+            (!n.targetDeptId||n.targetDeptId===actor.departmentId)&&
+            (!n.targetRole||n.targetRole==='all'||n.targetRole===actor.role||(n.targetRole==='admin'&&actor.isAdmin))),
+          serverTime:new Date().toISOString()
+        }));
       }
 
       if (request.method === 'POST' && path === '/api/state') {
-        const body = await request.json();
-        const incoming = body?.payload;
-        if (!incoming || typeof incoming !== 'object') {
-          return jsonResponse({ ok: false, error: 'Missing state payload' }, 400);
-        }
-        const nowIso = new Date().toISOString();
-        const existingRow = await env.DB.prepare('SELECT payload FROM ops_state WHERE doc_key = ?')
-          .bind('ops_overlay_v1')
-          .first();
-
-        let existingPayload = null;
-        if (existingRow?.payload) {
-          try {
-            existingPayload = JSON.parse(existingRow.payload);
-          } catch {}
-        }
-
-        // Prevent gigantic redundant localEvaluations duplication inside ops_state
-        const cleanIncoming = { ...incoming };
-        if (Array.isArray(cleanIncoming.localEvaluations) && cleanIncoming.localEvaluations.length > 500) {
-          cleanIncoming.localEvaluations = cleanIncoming.localEvaluations.slice(0, 500);
-        }
-
-        const mergedPayload = body?.replaceExact
-          ? cleanIncoming
-          : mergeStatePayload(existingPayload, cleanIncoming);
-        mergedPayload._cloudUpdatedAt = nowIso;
-
-        await env.DB.prepare(
-          `INSERT INTO ops_state (doc_key, payload, updated_by, updated_at)
-           VALUES (?, ?, ?, ?)
-           ON CONFLICT(doc_key) DO UPDATE SET
-             payload = excluded.payload,
-             updated_by = excluded.updated_by,
-             updated_at = excluded.updated_at`
-        )
-          .bind('ops_overlay_v1', JSON.stringify(mergedPayload), String(body?.updatedBy || 'user'), nowIso)
-          .run();
-
-        return jsonResponse({ ok: true, updatedAt: nowIso });
+        if(body.replaceExact||!body.payload||typeof body.payload!=='object'||Array.isArray(body.payload))return denied(400);
+        if(['employees','timetableDec2026','timetablePlan','taqwiyahSchedule','weeklyCommitments'].some(k=>Object.hasOwn(body.payload,k)))return denied(403);
+        const changes=filteredState(actor,body.payload,state);
+        if(!Object.keys(changes).length)return jsonResponse({ok:true,unchanged:true,updatedAt:ctx.version});
+        const merged=mergeStatePayload(state,changes);
+        merged.employees=state.employees;
+        const nowIso=new Date().toISOString();
+        merged._cloudUpdatedAt=nowIso;
+        const write=await env.DB.prepare('UPDATE ops_state SET payload=?,updated_by=?,updated_at=? WHERE doc_key=? AND updated_at=?')
+          .bind(JSON.stringify(merged),actor.name,nowIso,'ops_overlay_v1',ctx.version).run();
+        return write.meta.changes?jsonResponse({ok:true,updatedAt:nowIso}):denied(409);
       }
 
       if (request.method === 'POST' && path === '/api/evaluations/batch') {
-        const body = await request.json();
         const items = Array.isArray(body?.items) ? body.items : [];
         if (items.length === 0 || items.length > 200) {
           return jsonResponse({ ok: false, error: 'items must be an array of 1..200 evaluations' }, 400);
         }
 
+        if (items.some(item=>!item||typeof item!=='object'||item.isDeleted||
+            (item.evaluatorEmployeeId&&item.evaluatorEmployeeId!==actor.id)))return denied(403);
         const nowIso = new Date().toISOString();
         const stmt = env.DB.prepare(
           `INSERT INTO evaluations (
@@ -252,7 +232,8 @@ export default {
              evaluated_name = excluded.evaluated_name,
              is_deleted = excluded.is_deleted,
              payload = excluded.payload,
-             updated_at = excluded.updated_at`
+             updated_at = excluded.updated_at
+             WHERE evaluations.is_deleted=0 AND json_extract(evaluations.payload,'$.evaluatorEmployeeId')=json_extract(excluded.payload,'$.evaluatorEmployeeId')`
         );
 
         const stmts = [];
@@ -262,7 +243,7 @@ export default {
           if (!raw || typeof raw !== 'object') continue;
           const id = String(raw.id || `EVL-${crypto.randomUUID()}`);
           const dedupKey = String(raw.dedupKey || id);
-          const cleanPayload = { ...raw, id, syncStatus: 'synced', updatedAt: raw.updatedAt || nowIso };
+          const cleanPayload = { ...raw, id, evaluatorEmployeeId:actor.id,evaluatorName:actor.name, evaluatorUsername:actor.username, syncStatus:'synced',updatedAt:nowIso };
           delete cleanPayload._cloudInput;
           savedIds.push(id);
           stmts.push(
@@ -272,7 +253,7 @@ export default {
               String(raw.targetKind || 'supervision'),
               String(raw.evaluationDate || raw.execDate || nowIso.slice(0, 10)),
               String(raw.periodKey || raw.periodName || ''),
-              String(raw.evaluatorName || ''),
+              actor.name,
               String(raw.evaluatedEmployeeName || raw.targetTitle || ''),
               raw.isDeleted ? 1 : 0,
               JSON.stringify(cleanPayload),
@@ -283,7 +264,8 @@ export default {
         }
 
         if (stmts.length > 0) {
-          await env.DB.batch(stmts);
+          const written=await env.DB.batch(stmts);
+          if(written.some(x=>!x.meta.changes))return denied(409);
         }
 
         return jsonResponse({
@@ -295,7 +277,8 @@ export default {
       }
 
       if (request.method === 'POST' && (path === '/api/evaluations/delete' || path === '/api/evaluations/restore')) {
-        const body = await request.json();
+        if(!permitted(actor,path.endsWith('/delete')?'delete_evaluation':'restore_deleted'))return denied(403);
+        if(!Array.isArray(body.ids)||body.ids.length>100)return denied(400);
         const ids = Array.isArray(body?.ids) ? body.ids.map(String) : [];
         if (ids.length === 0) return jsonResponse({ ok: true, updatedCount: 0 });
         const isDelete = path.endsWith('/delete');
@@ -326,28 +309,10 @@ export default {
         return jsonResponse({ ok: true, updatedCount: batchUpdates.length });
       }
 
-      if (request.method === 'POST' && path === '/api/evaluations/purge-test') {
-        const body = await request.json().catch(() => ({}));
-        const marker = String(body?.marker || '');
-        if (!marker.startsWith('E2E_TEST_')) {
-          return jsonResponse({ ok: false, error: 'Marker must start with E2E_TEST_' }, 400);
-        }
-        const res = await env.DB.prepare('DELETE FROM evaluations WHERE payload LIKE ?')
-          .bind(`%${marker}%`)
-          .run();
-        const audRes = await env.DB.prepare('DELETE FROM audit_logs WHERE payload LIKE ?')
-          .bind(`%${marker}%`)
-          .run();
-        return jsonResponse({
-          ok: true,
-          deletedEvaluations: res?.meta?.changes || 0,
-          deletedAudits: audRes?.meta?.changes || 0,
-        });
-      }
-
       if (request.method === 'POST' && path === '/api/audit') {
-        const body = await request.json();
-        const entry = body?.entry;
+        if(!body.entry || body.entry.entityType==='timetable_swap')return denied(400);
+        const entry = {...body.entry,id:'AUD-'+crypto.randomUUID(),timestamp:new Date().toISOString(),
+          actorEmployeeId:actor.id,actorName:actor.name,actorUsername:actor.username,actorRole:actor.role};
         if (!entry || !entry.id) {
           return jsonResponse({ ok: false, error: 'Missing audit entry' }, 400);
         }
@@ -358,15 +323,14 @@ export default {
       }
 
       if (request.method === 'POST' && path === '/api/notifications') {
-        const body = await request.json();
-        const item = body?.notification;
+        const item = body.notification && {...body.notification,createdByEmployeeId:actor.id};
         if (!item || !item.id) {
           return jsonResponse({ ok: false, error: 'Missing notification item' }, 400);
         }
         await env.DB.prepare(
           `INSERT INTO notifications (id, created_at, payload)
            VALUES (?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET payload = excluded.payload`
+           ON CONFLICT(id) DO NOTHING`
         )
           .bind(String(item.id), String(item.createdAt || new Date().toISOString()), JSON.stringify(item))
           .run();
@@ -375,7 +339,7 @@ export default {
 
       return jsonResponse({ ok: false, error: 'Not found' }, 404);
     } catch (err) {
-      return jsonResponse({ ok: false, error: err?.message || 'Internal error' }, 500);
+      return denied(500);
     }
   },
 };
