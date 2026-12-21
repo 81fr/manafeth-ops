@@ -26,6 +26,8 @@ export async function integrate(original,root) {
     const opsNetwork=createGateway(Hm);
     opsPlusApi.request=(...args)=>opsNetwork.request(...args);
     opsPlusApi.credentials=(...args)=>opsNetwork.credentials(...args);
+    opsPlusApi.forgot=(...args)=>opsNetwork.forgotPassword(...args);
+    opsPlusApi.resetToken=(...args)=>opsNetwork.resetWithToken(...args);
     const Yl=opsNetwork.request,t1=opsNetwork.bootstrap,di=opsNetwork.saveState;
   `);
   section('function Lb({children:l}){const[i,m]=','[u,T]=h.useState',
@@ -120,12 +122,24 @@ export async function integrate(original,root) {
   // every row's actions (managers reset anyone, staff change their own).
   replace('children:[e.jsxs("button",{type:"button",className:"btn btn-sm btn-teal",onClick:()=>Ya(b,"schedule")',
     'children:[e.jsx(OpsEmployeePasswordButton,{employee:b}),e.jsxs("button",{type:"button",className:"btn btn-sm btn-teal",onClick:()=>Ya(b,"schedule")');
-  replace('function lt({status:l,size:i="md"})','const OpsSwapButton=createSwapButton(h,Et);const OpsPlusButton=createOpsPlus(h,Et,opsPlusApi);const OpsEmployeePasswordButton=createEmployeePasswordButton(h,Et,opsPlusApi);function lt({status:l,size:i="md"})');
+  // Pre-login «نسيت كلمة السر؟» under the sign-in form buttons: records a
+  // manager reset request only (generic reply, rate-limited server-side).
+  // (The legacy secondary button above the footer is removed earlier in
+  // this adapter, so anchor on the submit button itself.)
+  replace('children:A?"جاري التحقق وتسجيل الدخول...":"تسجيل الدخول"})]})]}),e.jsx("div",{style:{marginTop:"1.3rem"',
+    'children:A?"جاري التحقق وتسجيل الدخول...":"تسجيل الدخول"})]}),e.jsx(OpsForgotPasswordButton,{})]}),e.jsx("div",{style:{marginTop:"1.3rem"');
+  // Home page (dashboard welcome card): every signed-in employee gets a
+  // clear «تغيير كلمة السر» button in the card's action row; managers also
+  // get employee reset inside the same dialog. Wraps with the existing
+  // flex actions on mobile.
+  replace('children:[e.jsx("div",{style:{display:"flex",gap:4,background:"var(--card-bg)",padding:4,borderRadius:10',
+    'children:[e.jsx(OpsHomePasswordButton,{}),e.jsx("div",{style:{display:"flex",gap:4,background:"var(--card-bg)",padding:4,borderRadius:10');
+  replace('function lt({status:l,size:i="md"})','const OpsSwapButton=createSwapButton(h,Et);const OpsPlusButton=createOpsPlus(h,Et,opsPlusApi);const OpsEmployeePasswordButton=createEmployeePasswordButton(h,Et,opsPlusApi);const OpsHomePasswordButton=createHomePasswordButton(h,Et,opsPlusApi);const OpsForgotPasswordButton=createForgotPasswordButton(h,opsPlusApi);function lt({status:l,size:i="md"})');
   const imports=`import {project as opsProject,sourceTeacher as opsSource} from "./timetable/roster.js";
     import {createSwapButton} from "./timetable/SwapButton.js";
-    import {createOpsPlus,createEmployeePasswordButton} from "./timetable/OpsPlus.js";
+    import {createOpsPlus,createEmployeePasswordButton,createHomePasswordButton,createForgotPasswordButton} from "./timetable/OpsPlus.js";
     import {createGateway,clean as opsClean} from "./timetable/gateway.js";
-    const opsPlusApi={request:null,credentials:null};
+    const opsPlusApi={request:null,credentials:null,forgot:null,resetToken:null};
     import {escapeText as opsEscape,escapeFields as opsEscapeFields,setupPrint as opsPrint} from "./timetable/reports.js";`;
   return (imports+'\n'+code).replace(/from\s*"\.\/([a-zA-Z0-9_./-]+\.js)"/g,
     (_,path)=>'from '+JSON.stringify(new URL(path,root).href));

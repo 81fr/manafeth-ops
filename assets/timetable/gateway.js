@@ -192,6 +192,18 @@ export function createGateway(base,storage=defaultStorage()) {
       return {ok:true,plan};
     } catch(err){return failure(err.message||retry);} finally {saving=false;}
   }
-  return {login,restore,logout,request,bootstrap,saveState,credentials,swap,
+  // Pre-login forgot-password request; the server reply is generic and
+  // never reveals whether the account exists.
+  async function forgotPassword(username){
+    const account=String(username||'').trim().toLowerCase();
+    if(!account||account.length>100)return failure('أدخل اسم المستخدم أولًا.');
+    return request('/api/forgot-password',
+      {method:'POST',body:JSON.stringify({username:account})},12000,true);
+  }
+  async function resetWithToken(token,newPassword){
+    return request('/api/reset-password-token',
+      {method:'POST',body:JSON.stringify({token,newPassword})},12000,true);
+  }
+  return {login,restore,logout,request,bootstrap,saveState,credentials,swap,forgotPassword,resetWithToken,
     get id(){return userId;},get plan(){return latest;},get secure(){return mode==='secure';}};
 }
