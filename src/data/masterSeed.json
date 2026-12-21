@@ -8,7 +8,14 @@
     "currentMonth": 11,
     "currentWeekInMonth": 1,
     "currentGlobalWeek": 45,
-    "nextGlobalWeek": 46
+    "nextGlobalWeek": 46,
+    "migrations": {
+      "swapAhmedRakanSchedules20261221": {
+        "status": "applied-in-seed",
+        "appliedAt": "2026-12-21T00:00:00+03:00",
+        "summary": "تبديل الجدول الدراسي بين أحمد مقبل الحربي (EMP-20) وراكان مسير الشمري (EMP-18)، ومنح صلاحية edit_timetable لسعد عوض وفهد زامل وفيصل كساب وعبد الرزاق محمد"
+      }
+    }
   },
   "departments": [
     {
@@ -878,7 +885,7 @@
         "create_resource": false,
         "submit_exception": true,
         "edit_program": true,
-        "edit_timetable": false,
+        "edit_timetable": true,
         "edit_supervision": false,
         "edit_plan": false,
         "edit_employees": false,
@@ -948,7 +955,7 @@
         "create_resource": false,
         "submit_exception": true,
         "edit_program": true,
-        "edit_timetable": false,
+        "edit_timetable": true,
         "edit_supervision": false,
         "edit_plan": false,
         "edit_employees": false,
@@ -2928,7 +2935,7 @@
         "create_resource": false,
         "submit_exception": true,
         "edit_program": true,
-        "edit_timetable": false,
+        "edit_timetable": true,
         "edit_supervision": false,
         "edit_plan": false,
         "edit_employees": false,
@@ -2996,7 +3003,7 @@
         "create_resource": false,
         "submit_exception": true,
         "edit_program": true,
-        "edit_timetable": false,
+        "edit_timetable": true,
         "edit_supervision": false,
         "edit_plan": false,
         "edit_employees": false,
@@ -8232,7 +8239,7 @@
       "leadEmployeeId": "EMP-09",
       "participatingEmployeeIds": [
         "EMP-13",
-        "EMP-18",
+        "EMP-20",
         "EMP-22"
       ],
       "scopeIds": [
@@ -10741,7 +10748,7 @@
       "title": ".. رياضي متوسط",
       "departmentId": "dept_musanadah",
       "programType": "نشاط",
-      "leadEmployeeId": "EMP-18",
+      "leadEmployeeId": "EMP-20",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-11",
@@ -10758,7 +10765,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": ".. رياضي متوسط",
-      "employeeId": "EMP-18"
+      "employeeId": "EMP-20"
     },
     {
       "id": "WCM-0247",
@@ -10768,7 +10775,7 @@
       "title": "متابعة دراسية",
       "departmentId": "dept_elmi",
       "programType": "برنامج تعليمي",
-      "leadEmployeeId": "EMP-18",
+      "leadEmployeeId": "EMP-20",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-14"
@@ -10781,7 +10788,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "متابعة دراسية",
-      "employeeId": "EMP-18"
+      "employeeId": "EMP-20"
     },
     {
       "id": "WCM-0248",
@@ -10791,7 +10798,7 @@
       "title": "متابعة دراسية",
       "departmentId": "dept_elmi",
       "programType": "برنامج تعليمي",
-      "leadEmployeeId": "EMP-18",
+      "leadEmployeeId": "EMP-20",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-13"
@@ -10804,7 +10811,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "متابعة دراسية",
-      "employeeId": "EMP-18"
+      "employeeId": "EMP-20"
     },
     {
       "id": "WCM-0249",
@@ -10814,7 +10821,7 @@
       "title": ".. رياضي متوسط",
       "departmentId": "dept_musanadah",
       "programType": "نشاط",
-      "leadEmployeeId": "EMP-18",
+      "leadEmployeeId": "EMP-20",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-11",
@@ -10831,7 +10838,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": ".. رياضي متوسط",
-      "employeeId": "EMP-18"
+      "employeeId": "EMP-20"
     },
     {
       "id": "WCM-0250",
@@ -10841,7 +10848,7 @@
       "title": "متابعة دراسية",
       "departmentId": "dept_elmi",
       "programType": "برنامج تعليمي",
-      "leadEmployeeId": "EMP-18",
+      "leadEmployeeId": "EMP-20",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-14"
@@ -10854,7 +10861,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "متابعة دراسية",
-      "employeeId": "EMP-18"
+      "employeeId": "EMP-20"
     },
     {
       "id": "WCM-0251",
@@ -10864,7 +10871,7 @@
       "title": "متابعة دراسية",
       "departmentId": "dept_elmi",
       "programType": "برنامج تعليمي",
-      "leadEmployeeId": "EMP-18",
+      "leadEmployeeId": "EMP-20",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-11"
@@ -10877,7 +10884,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "متابعة دراسية",
-      "employeeId": "EMP-18"
+      "employeeId": "EMP-20"
     },
     {
       "id": "WCM-0252",
@@ -10887,7 +10894,7 @@
       "title": ".. رياضي متوسط",
       "departmentId": "dept_musanadah",
       "programType": "نشاط",
-      "leadEmployeeId": "EMP-18",
+      "leadEmployeeId": "EMP-20",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-11",
@@ -10904,7 +10911,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": ".. رياضي متوسط",
-      "employeeId": "EMP-18"
+      "employeeId": "EMP-20"
     },
     {
       "id": "WCM-0253",
@@ -10914,7 +10921,7 @@
       "title": "متابعة دراسية",
       "departmentId": "dept_elmi",
       "programType": "برنامج تعليمي",
-      "leadEmployeeId": "EMP-18",
+      "leadEmployeeId": "EMP-20",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-13"
@@ -10927,7 +10934,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "متابعة دراسية",
-      "employeeId": "EMP-18"
+      "employeeId": "EMP-20"
     },
     {
       "id": "WCM-0254",
@@ -10937,7 +10944,7 @@
       "title": "متابعة دراسية",
       "departmentId": "dept_elmi",
       "programType": "برنامج تعليمي",
-      "leadEmployeeId": "EMP-18",
+      "leadEmployeeId": "EMP-20",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-11"
@@ -10950,7 +10957,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "متابعة دراسية",
-      "employeeId": "EMP-18"
+      "employeeId": "EMP-20"
     },
     {
       "id": "WCM-0255",
@@ -10960,7 +10967,7 @@
       "title": ".. رياضي متوسط",
       "departmentId": "dept_musanadah",
       "programType": "نشاط",
-      "leadEmployeeId": "EMP-18",
+      "leadEmployeeId": "EMP-20",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-11",
@@ -10977,7 +10984,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": ".. رياضي متوسط",
-      "employeeId": "EMP-18"
+      "employeeId": "EMP-20"
     },
     {
       "id": "WCM-0256",
@@ -10987,7 +10994,7 @@
       "title": "متابعة دراسية",
       "departmentId": "dept_elmi",
       "programType": "برنامج تعليمي",
-      "leadEmployeeId": "EMP-18",
+      "leadEmployeeId": "EMP-20",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-13"
@@ -11000,7 +11007,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "متابعة دراسية",
-      "employeeId": "EMP-18"
+      "employeeId": "EMP-20"
     },
     {
       "id": "WCM-0257",
@@ -11010,7 +11017,7 @@
       "title": "متابعة دراسية",
       "departmentId": "dept_elmi",
       "programType": "برنامج تعليمي",
-      "leadEmployeeId": "EMP-18",
+      "leadEmployeeId": "EMP-20",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-14"
@@ -11023,7 +11030,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "متابعة دراسية",
-      "employeeId": "EMP-18"
+      "employeeId": "EMP-20"
     },
     {
       "id": "WCM-0258",
@@ -11033,7 +11040,7 @@
       "title": ".. رياضي متوسط",
       "departmentId": "dept_musanadah",
       "programType": "نشاط",
-      "leadEmployeeId": "EMP-18",
+      "leadEmployeeId": "EMP-20",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-11",
@@ -11050,7 +11057,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": ".. رياضي متوسط",
-      "employeeId": "EMP-18"
+      "employeeId": "EMP-20"
     },
     {
       "id": "WCM-0259",
@@ -11060,7 +11067,7 @@
       "title": "متابعة دراسية",
       "departmentId": "dept_elmi",
       "programType": "برنامج تعليمي",
-      "leadEmployeeId": "EMP-18",
+      "leadEmployeeId": "EMP-20",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-11"
@@ -11073,7 +11080,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "متابعة دراسية",
-      "employeeId": "EMP-18"
+      "employeeId": "EMP-20"
     },
     {
       "id": "WCM-0260",
@@ -11428,7 +11435,7 @@
       "title": "تنمية المواهب",
       "departmentId": "dept_mawahib",
       "programType": "برنامج نوعي",
-      "leadEmployeeId": "EMP-20",
+      "leadEmployeeId": "EMP-18",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-17"
@@ -11441,7 +11448,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "تنمية المواهب",
-      "employeeId": "EMP-20"
+      "employeeId": "EMP-18"
     },
     {
       "id": "WCM-0275",
@@ -11451,7 +11458,7 @@
       "title": "تنمية المواهب",
       "departmentId": "dept_mawahib",
       "programType": "برنامج نوعي",
-      "leadEmployeeId": "EMP-20",
+      "leadEmployeeId": "EMP-18",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-19"
@@ -11464,7 +11471,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "تنمية المواهب",
-      "employeeId": "EMP-20"
+      "employeeId": "EMP-18"
     },
     {
       "id": "WCM-0276",
@@ -11474,7 +11481,7 @@
       "title": "تنمية المواهب",
       "departmentId": "dept_mawahib",
       "programType": "برنامج نوعي",
-      "leadEmployeeId": "EMP-20",
+      "leadEmployeeId": "EMP-18",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-14"
@@ -11487,7 +11494,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "تنمية المواهب",
-      "employeeId": "EMP-20"
+      "employeeId": "EMP-18"
     },
     {
       "id": "WCM-0277",
@@ -11497,7 +11504,7 @@
       "title": "تنمية المواهب",
       "departmentId": "dept_mawahib",
       "programType": "برنامج نوعي",
-      "leadEmployeeId": "EMP-20",
+      "leadEmployeeId": "EMP-18",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-22"
@@ -11510,7 +11517,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "تنمية المواهب",
-      "employeeId": "EMP-20"
+      "employeeId": "EMP-18"
     },
     {
       "id": "WCM-0278",
@@ -11520,7 +11527,7 @@
       "title": "تنمية المواهب",
       "departmentId": "dept_mawahib",
       "programType": "برنامج نوعي",
-      "leadEmployeeId": "EMP-20",
+      "leadEmployeeId": "EMP-18",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-20"
@@ -11533,7 +11540,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "تنمية المواهب",
-      "employeeId": "EMP-20"
+      "employeeId": "EMP-18"
     },
     {
       "id": "WCM-0279",
@@ -11543,7 +11550,7 @@
       "title": "تنمية المواهب",
       "departmentId": "dept_mawahib",
       "programType": "برنامج نوعي",
-      "leadEmployeeId": "EMP-20",
+      "leadEmployeeId": "EMP-18",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-15"
@@ -11556,7 +11563,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "تنمية المواهب",
-      "employeeId": "EMP-20"
+      "employeeId": "EMP-18"
     },
     {
       "id": "WCM-0280",
@@ -11566,7 +11573,7 @@
       "title": "تنمية المواهب",
       "departmentId": "dept_mawahib",
       "programType": "برنامج نوعي",
-      "leadEmployeeId": "EMP-20",
+      "leadEmployeeId": "EMP-18",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-18"
@@ -11579,7 +11586,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "تنمية المواهب",
-      "employeeId": "EMP-20"
+      "employeeId": "EMP-18"
     },
     {
       "id": "WCM-0281",
@@ -11589,7 +11596,7 @@
       "title": "برامج موهبة",
       "departmentId": "dept_mawahib",
       "programType": "برنامج نوعي",
-      "leadEmployeeId": "EMP-20",
+      "leadEmployeeId": "EMP-18",
       "participatingEmployeeIds": [],
       "scopeIds": [],
       "venueId": null,
@@ -11598,7 +11605,7 @@
         "جدول المعلمين فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "برامج موهبة",
-      "employeeId": "EMP-20"
+      "employeeId": "EMP-18"
     },
     {
       "id": "WCM-0282",
@@ -11608,7 +11615,7 @@
       "title": "تنمية المواهب",
       "departmentId": "dept_mawahib",
       "programType": "برنامج نوعي",
-      "leadEmployeeId": "EMP-20",
+      "leadEmployeeId": "EMP-18",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-16"
@@ -11621,7 +11628,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "تنمية المواهب",
-      "employeeId": "EMP-20"
+      "employeeId": "EMP-18"
     },
     {
       "id": "WCM-0283",
@@ -11631,7 +11638,7 @@
       "title": "برامج موهبة",
       "departmentId": "dept_mawahib",
       "programType": "برنامج نوعي",
-      "leadEmployeeId": "EMP-20",
+      "leadEmployeeId": "EMP-18",
       "participatingEmployeeIds": [],
       "scopeIds": [],
       "venueId": null,
@@ -11640,7 +11647,7 @@
         "جدول المعلمين فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "برامج موهبة",
-      "employeeId": "EMP-20"
+      "employeeId": "EMP-18"
     },
     {
       "id": "WCM-0284",
@@ -11650,7 +11657,7 @@
       "title": "تنمية المواهب",
       "departmentId": "dept_mawahib",
       "programType": "برنامج نوعي",
-      "leadEmployeeId": "EMP-20",
+      "leadEmployeeId": "EMP-18",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-12"
@@ -11663,7 +11670,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "تنمية المواهب",
-      "employeeId": "EMP-20"
+      "employeeId": "EMP-18"
     },
     {
       "id": "WCM-0285",
@@ -11673,7 +11680,7 @@
       "title": "تنمية المواهب",
       "departmentId": "dept_mawahib",
       "programType": "برنامج نوعي",
-      "leadEmployeeId": "EMP-20",
+      "leadEmployeeId": "EMP-18",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-11"
@@ -11686,7 +11693,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "تنمية المواهب",
-      "employeeId": "EMP-20"
+      "employeeId": "EMP-18"
     },
     {
       "id": "WCM-0286",
@@ -11696,7 +11703,7 @@
       "title": "تنمية المواهب",
       "departmentId": "dept_mawahib",
       "programType": "برنامج نوعي",
-      "leadEmployeeId": "EMP-20",
+      "leadEmployeeId": "EMP-18",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-21"
@@ -11709,7 +11716,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "تنمية المواهب",
-      "employeeId": "EMP-20"
+      "employeeId": "EMP-18"
     },
     {
       "id": "WCM-0287",
@@ -11719,7 +11726,7 @@
       "title": "تنمية المواهب",
       "departmentId": "dept_mawahib",
       "programType": "برنامج نوعي",
-      "leadEmployeeId": "EMP-20",
+      "leadEmployeeId": "EMP-18",
       "participatingEmployeeIds": [],
       "scopeIds": [
         "SCP-13"
@@ -11732,7 +11739,7 @@
         "جدول النطاقات فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "تنمية المواهب",
-      "employeeId": "EMP-20"
+      "employeeId": "EMP-18"
     },
     {
       "id": "WCM-0288",
@@ -11742,7 +11749,7 @@
       "title": "برامج موهبة",
       "departmentId": "dept_mawahib",
       "programType": "برنامج نوعي",
-      "leadEmployeeId": "EMP-20",
+      "leadEmployeeId": "EMP-18",
       "participatingEmployeeIds": [],
       "scopeIds": [],
       "venueId": null,
@@ -11751,7 +11758,7 @@
         "جدول المعلمين فـ1 1448هـ (تحديث 18-10-2026م).pdf"
       ],
       "activityTitle": "برامج موهبة",
-      "employeeId": "EMP-20"
+      "employeeId": "EMP-18"
     },
     {
       "id": "WCM-0289",
@@ -14450,7 +14457,7 @@
     },
     {
       "id": "WC-EMP18-THU-P1",
-      "employeeId": "EMP-18",
+      "employeeId": "EMP-20",
       "employeeName": "راكان مسير الشمري",
       "day": "الخميس",
       "periodId": "P1",
@@ -14480,7 +14487,7 @@
       "type": "fixed_teaching",
       "blocksScheduling": true,
       "title": "مسابقات ثقافية",
-      "leadEmployeeId": "EMP-18",
+      "leadEmployeeId": "EMP-20",
       "venueNote": "قاعة فوزية"
     },
     {

@@ -444,6 +444,129 @@ function sanitizeEmployeeAndDeptNames(ov) {
   return ov;
 }
 
+// One-time data migration (2026-12-21): swap the weekly study schedules of
+// Ahmed Moqbel (EMP-20) and Rakan Masir (EMP-18), and grant the existing
+// edit_timetable permission to EMP-31/EMP-30/EMP-38/EMP-37.
+// Idempotent: a marker in meta.migrations prevents re-running (so the swap
+// can never flip back), and the swap itself only applies when the live data
+// still matches the exact pre-swap pattern (15 led sessions each, Sun–Thu
+// P1–P3, original titles). Already-swapped data is recognised and left
+// alone; anything else is marked skipped without touching the schedule.
+const SCHEDULE_SWAP_MIGRATION_KEY = 'swapAhmedRakanSchedules20261221';
+const SCHEDULE_SWAP_AUDIT_ID = 'AUD-MIGRATION-SWAP-AHMED-RAKAN-20261221';
+const TIMETABLE_PERMISSION_EMPLOYEE_IDS = ['EMP-31', 'EMP-30', 'EMP-38', 'EMP-37'];
+
+function hasScheduleSwapMigration(ov) {
+  return Boolean(ov?.meta?.migrations?.[SCHEDULE_SWAP_MIGRATION_KEY]);
+}
+
+function countTitles(sessions) {
+  const counts = {};
+  for (const s of sessions) counts[s.title] = (counts[s.title] || 0) + 1;
+  return counts;
+}
+
+function matchesSchedulePattern(ahmedLead, rakanLead, ahmedTitles, rakanTitles) {
+  const days = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'];
+  const expectedSlots = new Set(days.flatMap((d) => ['P1', 'P2', 'P3'].map((p) => `${d}|${p}`)));
+  const check = (sessions, titles) => {
+    if (sessions.length !== 15) return false;
+    if (!sessions.every((s) => s.employeeId === s.leadEmployeeId)) return false;
+    const slots = new Set(sessions.map((s) => `${s.day}|${s.periodId}`));
+    if (slots.size !== 15 || ![...expectedSlots].every((slot) => slots.has(slot))) return false;
+    const counts = countTitles(sessions);
+    return (
+      Object.keys(counts).length === Object.keys(titles).length &&
+      Object.entries(titles).every(([title, n]) => counts[title] === n)
+    );
+  };
+  return check(ahmedLead, ahmedTitles) && check(rakanLead, rakanTitles);
+}
+
+function applyScheduleSwapMigration(next) {
+  if (hasScheduleSwapMigration(next)) return next;
+  if (!Array.isArray(next.employees) || !Array.isArray(next.weeklyCommitments)) return next;
+
+  const ahmedTitles = { 'تنمية المواهب': 12, 'برامج موهبة': 3 };
+  const rakanTitles = { 'متابعة دراسية': 9, '.. رياضي متوسط': 5, 'مسابقات ثقافية': 1 };
+  const ahmedLead = next.weeklyCommitments.filter((w) => w.leadEmployeeId === 'EMP-20');
+  const rakanLead = next.weeklyCommitments.filter((w) => w.leadEmployeeId === 'EMP-18');
+  const isPreSwap = matchesSchedulePattern(ahmedLead, rakanLead, ahmedTitles, rakanTitles);
+  const isPostSwap = matchesSchedulePattern(ahmedLead, rakanLead, rakanTitles, ahmedTitles);
+
+  let status;
+  if (isPreSwap) {
+    status = 'applied';
+    next.weeklyCommitments = next.weeklyCommitments.map((w) => {
+      let updated = w;
+      if (w.leadEmployeeId === 'EMP-20' || w.leadEmployeeId === 'EMP-18') {
+        const swappedId = w.leadEmployeeId === 'EMP-20' ? 'EMP-18' : 'EMP-20';
+        updated = { ...updated, leadEmployeeId: swappedId, employeeId: swappedId };
+      }
+      // Rakan's extra participation (WCM-0133, Thu P1 مسابقات ثقافية) moves
+      // to Ahmed as part of the schedule swap: after the swap Ahmed leads
+      // that same مسابقات ثقافية slot, so keeping Rakan as participant
+      // would double-book him against his new برامج موهبة session.
+      if (Array.isArray(updated.participatingEmployeeIds) && updated.participatingEmployeeIds.includes('EMP-18')) {
+        updated = {
+          ...updated,
+          participatingEmployeeIds: updated.participatingEmployeeIds.map((id) => (id === 'EMP-18' ? 'EMP-20' : id)),
+        };
+      }
+      return updated;
+    });
+  } else if (isPostSwap) {
+    status = 'already-applied';
+  } else {
+    status = 'skipped-pattern-mismatch';
+  }
+
+  // Grant edit_timetable once, regardless of the schedule pattern outcome.
+  next.employees = next.employees.map((e) =>
+    TIMETABLE_PERMISSION_EMPLOYEE_IDS.includes(e.id)
+      ? { ...e, permissions: { ...(e.permissions || {}), edit_timetable: true } }
+      : e
+  );
+
+  const appliedAt = new Date().toISOString();
+  next.meta = {
+    ...(next.meta || {}),
+    migrations: {
+      ...(next.meta?.migrations || {}),
+      [SCHEDULE_SWAP_MIGRATION_KEY]: { status, appliedAt },
+    },
+  };
+
+  const auditRecord = {
+    id: SCHEDULE_SWAP_AUDIT_ID,
+    timestamp: appliedAt,
+    actorName: 'ترحيل بيانات لمرة واحدة',
+    actorUsername: '',
+    actorRole: 'النظام',
+    actionType: 'تبديل جدول دراسي ومنح صلاحية',
+    entityType: 'system',
+    entityId: SCHEDULE_SWAP_MIGRATION_KEY,
+    entityTitle: 'تبديل جدول أحمد مقبل وراكان مسير',
+    summary:
+      status === 'applied'
+        ? 'تم تبديل الجدول الدراسي الأسبوعي (15 حصة لكل منهما) بين أحمد مقبل الحربي وراكان مسير الشمري، ونقل مشاركة راكان الإضافية في مسابقات ثقافية إلى أحمد، ومنح صلاحية تعديل الجداول (edit_timetable) لسعد عوض وفهد زامل وفيصل كساب وعبد الرزاق محمد.'
+        : status === 'already-applied'
+          ? 'تم التحقق أن جدولَي أحمد مقبل وراكان مسير مبدّلان مسبقًا فلم يتغيرا، ومُنحت صلاحية تعديل الجداول (edit_timetable) لسعد عوض وفهد زامل وفيصل كساب وعبد الرزاق محمد.'
+          : 'لم يطابق الجدول الحي النمط المتوقع قبل التبديل فلم يُبدَّل جدول أحمد مقبل وراكان مسير، ومُنحت صلاحية تعديل الجداول (edit_timetable) لسعد عوض وفهد زامل وفيصل كساب وعبد الرزاق محمد.',
+    previousValue: 'أحمد مقبل: تنمية المواهب/برامج موهبة — راكان مسير: متابعة دراسية/رياضي متوسط/مسابقات ثقافية',
+    newValue:
+      status === 'skipped-pattern-mismatch'
+        ? 'دون تغيير في الجدول (نمط غير مطابق)'
+        : 'أحمد مقبل: متابعة دراسية/رياضي متوسط/مسابقات ثقافية — راكان مسير: تنمية المواهب/برامج موهبة',
+    reason: 'طلب إدارة المنصة بتاريخ 2026-12-21',
+  };
+  const existingAudits = Array.isArray(next.migrationAuditLogs) ? next.migrationAuditLogs : [];
+  if (!existingAudits.some((a) => a.id === SCHEDULE_SWAP_AUDIT_ID)) {
+    next.migrationAuditLogs = [auditRecord, ...existingAudits];
+  }
+  return next;
+}
+
 function migrateOverlayToV5(ov) {
   if (!ov || typeof ov !== 'object') return buildDefaultOverlay();
   const next = { ...ov };
@@ -462,11 +585,13 @@ function migrateOverlayToV5(ov) {
   if (!Array.isArray(next.localEvaluations)) {
     next.localEvaluations = [];
   }
-  return sanitizeEmployeeAndDeptNames(next);
+  return applyScheduleSwapMigration(sanitizeEmployeeAndDeptNames(next));
 }
 
 function buildDefaultOverlay() {
   return {
+    meta: masterSeed.meta,
+    migrationAuditLogs: [],
     operationalFilesVersion: OPERATIONAL_FILES_VERSION,
     administrations: masterSeed.administrations || [],
     departments: masterSeed.departments,
@@ -601,6 +726,14 @@ export function OpsProvider({ children }) {
       return masterSeed.auditLogs;
     }
   });
+
+  // Surface one-time migration audit records (stored inside the overlay so
+  // they sync with the state) in the visible audit log, de-duplicated by id.
+  useEffect(() => {
+    if (Array.isArray(overlay.migrationAuditLogs) && overlay.migrationAuditLogs.length > 0) {
+      setAuditLogs((prev) => mergeArrayById(prev, overlay.migrationAuditLogs));
+    }
+  }, [overlay.migrationAuditLogs]);
 
   const [notifications, setNotifications] = useState(() => {
     try {
@@ -740,7 +873,7 @@ export function OpsProvider({ children }) {
               return migratedForCloud;
             });
 
-            if (shouldPreferLocalMerge && migratedForCloud) {
+            if (migratedForCloud && (shouldPreferLocalMerge || (hasScheduleSwapMigration(migratedForCloud) && !hasScheduleSwapMigration(cloudPayload)))) {
               const upRes = await saveCloudState(migratedForCloud, 'local_merge_sync');
               if (upRes?.ok) {
                 try {
@@ -899,7 +1032,7 @@ export function OpsProvider({ children }) {
             });
           }
 
-          if ((cloudNeedsV5Migration || shouldPreferLocalMerge) && migratedForCloud) {
+          if (migratedForCloud && (cloudNeedsV5Migration || shouldPreferLocalMerge || (hasScheduleSwapMigration(migratedForCloud) && !hasScheduleSwapMigration(cloudPayload)))) {
             const upRes = await supabase.from('manafeth_ops_state').upsert({
               doc_key: 'ops_overlay_v1',
               payload: migratedForCloud,
@@ -1011,11 +1144,11 @@ export function OpsProvider({ children }) {
               if (payload.new?.payload) {
                 isSyncingFromCloud.current = true;
                 setOverlay((prev) => {
-                  const next = {
+                  const next = migrateOverlayToV5({
                     ...prev,
                     ...payload.new.payload,
                     localEvaluations: mergeEvaluationsLists(prev.localEvaluations || [], payload.new.payload.localEvaluations || []),
-                  };
+                  });
                   safeSaveStorage(LOCAL_STORAGE_KEY, next);
                   return next;
                 });
@@ -1303,7 +1436,14 @@ export function OpsProvider({ children }) {
         : masterSeed.departments;
 
     return {
-      meta: masterSeed.meta,
+      meta: {
+        ...masterSeed.meta,
+        ...(overlay.meta || {}),
+        migrations: {
+          ...(masterSeed.meta.migrations || {}),
+          ...(overlay.meta?.migrations || {}),
+        },
+      },
       administrations: overlay.administrations || masterSeed.administrations || [],
       departments: safeDepartments,
       periods: overlay.periods || masterSeed.periods,
@@ -5400,7 +5540,7 @@ export function OpsProvider({ children }) {
             return mergedForCloud;
           });
 
-          if (shouldPreferLocalMerge && mergedForCloud) {
+          if (mergedForCloud && (shouldPreferLocalMerge || (hasScheduleSwapMigration(mergedForCloud) && !hasScheduleSwapMigration(cloudPayload)))) {
             const upRes = await saveCloudState(mergedForCloud, currentUser?.name || 'manual_merge_sync');
             if (upRes?.ok) {
               try {
@@ -5500,7 +5640,7 @@ export function OpsProvider({ children }) {
           });
         }
 
-        if (shouldPreferLocalMerge && mergedForCloud) {
+        if (mergedForCloud && (shouldPreferLocalMerge || (hasScheduleSwapMigration(mergedForCloud) && !hasScheduleSwapMigration(cloudPayload)))) {
           const upRes = await supabase.from('manafeth_ops_state').upsert({
             doc_key: 'ops_overlay_v1',
             payload: mergedForCloud,
