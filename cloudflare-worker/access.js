@@ -69,6 +69,138 @@ export async function login(db,req,data,reply) {
  ]);
  return reply({ok:true,token,employeeId:actor.id,expiresAt,mustChange:row.must_change===1});
 }
+// Pre-login "forgot password": no email/phone on file, so this only
+// records a reset request for the manager. The reply is identical whether
+// or not the account exists, and rate limits (per IP and per username)
+// keep it from being used to spam the manager. No password is changed here.
+export const FORGOT_REPLY='إذا كان اسم المستخدم مسجلًا لدينا، فقد وصل طلب إعادة تعيين كلمة السر إلى المدير، وسيتواصل معك بكلمة مؤقتة جديدة.';
+export async function forgotPassword(db,req,data,reply,env={}){
+ const user=String(data?.username||'').trim().toLowerCase();
+ const generic=(status=200)=>reply({ok:true,message:FORGOT_REPLY},status);
+ if(!user||user.length>100||/[\s<>\x00-\x1f]/.test(user))return generic();
+ const ip=req.headers.get('CF-Connecting-IP')||'unknown';
+ if(!await attempt(db,'forgot-ip:'+ip,20)||!await attempt(db,'forgot-account:'+user,3))
+  return reply({ok:false,message:FORGOT_REPLY,error:'محاولات كثيرة. انتظر قليلًا ثم أعد المحاولة.'},429);
+ try{
+  const account=await db.prepare('SELECT employee_id,username,email FROM ops_auth WHERE username=?').bind(user).first();
+  if(account){
+   const {state}=await stateRow(db);
+   const target=employee(state,account.employee_id);
+   if(target&&String(target.username).toLowerCase()===user){
+    const now=Date.now();
+    // With an email on file and a configured mailer, send a short-lived
+    // single-use reset link instead of a manager request. Without either,
+    // fall back to the manager request below. Reply stays generic.
+    let emailed=false;
+    if(account.email&&env.RESEND_API_KEY){
+     const token=randomToken(32),expires=now+30*60000;
+     await db.batch([
+      db.prepare('DELETE FROM ops_reset_tokens WHERE employee_id=? OR expires<=?').bind(account.employee_id,now),
+      db.prepare('INSERT INTO ops_reset_tokens(digest,employee_id,expires) VALUES(?,?,?)')
+       .bind(await sha(token),account.employee_id,expires)
+     ]);
+     emailed=await sendResetEmail(env,account.email,target.name,token);
+     if(!emailed)await db.prepare('DELETE FROM ops_reset_tokens WHERE digest=?').bind(await sha(token)).run();
+    }
+    if(!emailed)await db.batch([
+     db.prepare("DELETE FROM ops_reset_requests WHERE status='closed' AND closed_at<?").bind(now-30*86400000),
+     db.prepare(`INSERT INTO ops_reset_requests(id,employee_id,username,status,hits,requested_at)
+      VALUES(?,?,?,'open',1,?)
+      ON CONFLICT(employee_id) WHERE status='open'
+      DO UPDATE SET hits=hits+1,requested_at=excluded.requested_at,username=excluded.username`)
+      .bind('RST-'+crypto.randomUUID(),account.employee_id,account.username,now)
+    ]);
+   }
+  }
+ }catch{/* never reveal account existence or backend state */}
+ return generic();
+}
+// Resend (free tier) sender. RESEND_API_KEY is a Worker secret and
+// RESET_FROM_EMAIL a verified sender; without them nothing is emailed and
+// forgot-password falls back to a manager request. env.fetchFn is a test seam.
+export async function sendResetEmail(env,to,name,token){
+ const from=env.RESET_FROM_EMAIL||'onboarding@resend.dev';
+ const site=env.RESET_SITE_URL||'https://81fr.github.io/manafeth-ops/';
+ const link=site+'#reset='+encodeURIComponent(token);
+ try{
+  const res=await (env.fetchFn||fetch)('https://api.resend.com/emails',{
+   method:'POST',
+   headers:{'Content-Type':'application/json',Authorization:'Bearer '+env.RESEND_API_KEY},
+   body:JSON.stringify({from,to:[to],subject:'إعادة تعيين كلمة سر منصة منافذ',
+    text:`مرحبًا ${name||''}،\n\nطلبت إعادة تعيين كلمة سر منصة منافذ. افتح الرابط التالي خلال 30 دقيقة لتعيين كلمة جديدة (يُستخدم مرة واحدة):\n${link}\n\nإن لم تطلب ذلك فتجاهل هذه الرسالة.`})});
+  return !!res?.ok;
+ }catch{return false;}
+}
+export async function resetWithToken(db,req,data,reply){
+ const token=String(data?.token||''),pwd=data?.newPassword;
+ const invalid=()=>reply({ok:false,error:'رابط إعادة التعيين غير صالح أو منتهٍ. اطلب رابطًا جديدًا من «نسيت كلمة السر؟».'},400);
+ if(!/^[A-Za-z0-9_-]{43}$/.test(token))return invalid();
+ if(typeof pwd!=='string'||pwd.trim().length<8||pwd.length>128)
+  return reply({ok:false,error:'كلمة المرور الجديدة يجب أن تكون 8 إلى 128 حرفًا.'},400);
+ const ip=req.headers.get('CF-Connecting-IP')||'unknown';
+ if(!await attempt(db,'reset-token-ip:'+ip,20))return reply(blank(),429);
+ const digest=await sha(token),now=Date.now();
+ const row=await db.prepare('SELECT employee_id,expires,used_at FROM ops_reset_tokens WHERE digest=?').bind(digest).first();
+ if(!row||row.used_at||row.expires<=now)return invalid();
+ const account=await db.prepare('SELECT employee_id,username,version FROM ops_auth WHERE employee_id=?').bind(row.employee_id).first();
+ if(!account||pwd.toLowerCase()===account.username.toLowerCase())return invalid();
+ const {state}=await stateRow(db);
+ const target=employee(state,row.employee_id);
+ if(!target)return invalid();
+ const hashed=await verifier(pwd),revision=account.version+1;
+ const log={id:'AUD-'+crypto.randomUUID(),timestamp:new Date().toISOString(),
+  entityType:'password_reset',actionType:'إعادة تعيين كلمة المرور بالبريد',
+  actorName:target.name,actorUsername:account.username,actorRole:target.role,
+  actorEmployeeId:target.id,entityId:target.id,entityTitle:target.name,
+  summary:`إعادة تعيين كلمة مرور ${target.name} (${account.username}) عبر رابط البريد.`,
+  newValue:{employeeId:target.id,username:account.username,viaEmail:true}};
+ const guard='EXISTS(SELECT 1 FROM ops_auth WHERE employee_id=? AND version=? AND verifier=?)';
+ const result=await db.batch([
+  db.prepare('UPDATE ops_reset_tokens SET used_at=? WHERE digest=? AND used_at IS NULL AND expires>?')
+   .bind(now,digest,now),
+  db.prepare(`UPDATE ops_auth SET salt=?,verifier=?,version=?,must_change=0 WHERE employee_id=? AND version=?
+   AND EXISTS(SELECT 1 FROM ops_reset_tokens WHERE digest=? AND used_at=?)`)
+   .bind(hashed.salt,hashed.verifier,revision,row.employee_id,account.version,digest,now),
+  db.prepare(`DELETE FROM ops_sessions WHERE employee_id=? AND ${guard}`)
+   .bind(row.employee_id,row.employee_id,revision,hashed.verifier),
+  db.prepare(`UPDATE ops_reset_requests SET status='closed',closed_at=?,closed_by='email'
+   WHERE employee_id=? AND status='open' AND ${guard}`)
+   .bind(now,row.employee_id,row.employee_id,revision,hashed.verifier),
+  db.prepare(`INSERT INTO audit_logs(id,timestamp,payload) SELECT ?,?,? WHERE ${guard}`)
+   .bind(log.id,log.timestamp,JSON.stringify(log),row.employee_id,revision,hashed.verifier)
+ ]);
+ if(result[0].meta.changes!==1||result[1].meta.changes!==1)return invalid();
+ return reply({ok:true,username:account.username});
+}
+const EMAIL_RE=/^[^\s@<>]{1,64}@[^\s@<>]{1,190}\.[^\s@<>]{2,}$/;
+export function maskEmail(email){
+ const [local,domain]=String(email||'').split('@');
+ return domain?`${(local||'')[0]||''}***@${domain}`:null;
+}
+export async function setEmployeeEmail(db,ctx,body,reply){
+ const {actor,state}=ctx;
+ if(!permitted(actor,'manage_permissions'))return reply(blank(),403);
+ const employeeId=body?.employeeId;
+ if(typeof employeeId!=='string'||!/^EMP-[0-9]{2,12}$/.test(employeeId))return reply(blank(),400);
+ const target=employee(state,employeeId);
+ if(!target)return reply(blank(),400);
+ const email=String(body?.email||'').trim().toLowerCase();
+ if(email&&(email.length>254||!EMAIL_RE.test(email)))
+  return reply({ok:false,error:'صيغة البريد الإلكتروني غير صحيحة.'},400);
+ const account=await db.prepare('SELECT employee_id,username FROM ops_auth WHERE employee_id=?').bind(employeeId).first();
+ if(!account)return reply(blank(),400);
+ const log=auditEntry(actor,'employee_email',email?'ربط بريد إلكتروني':'إزالة بريد إلكتروني',
+  employeeId,target.name,
+  email?`ربط بريد إلكتروني (${maskEmail(email)}) بحساب ${target.name} (${account.username}).`
+       :`إزالة البريد الإلكتروني من حساب ${target.name} (${account.username}).`,
+  {employeeId,username:account.username,emailMasked:maskEmail(email)});
+ await db.batch([
+  db.prepare('UPDATE ops_auth SET email=? WHERE employee_id=?').bind(email||null,employeeId),
+  db.prepare('INSERT INTO audit_logs(id,timestamp,payload) VALUES(?,?,?)')
+   .bind(log.id,log.timestamp,JSON.stringify(log))
+ ]);
+ return reply({ok:true,employeeId,username:account.username,email:email||null});
+}
 export async function authenticate(req,db) {
  const header=/^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.get('Authorization')||'');
  if(!header)return null;
@@ -227,16 +359,23 @@ export async function absenceCover(db,ctx,body,reply){
 export async function adminOverview(db,ctx,reply){
  const {actor,state}=ctx;
  if(!isOperator(actor)&&!permitted(actor,'manage_permissions'))return reply(blank(),403);
- const [auth,directory]=await Promise.all([
-  db.prepare('SELECT employee_id,username,must_change FROM ops_auth ORDER BY employee_id').all(),
-  db.prepare('SELECT COUNT(*) AS n FROM ops_directory').first()
+ const manage=permitted(actor,'manage_permissions');
+ const [auth,directory,requests]=await Promise.all([
+  db.prepare('SELECT employee_id,username,must_change,email FROM ops_auth ORDER BY employee_id').all(),
+  db.prepare('SELECT COUNT(*) AS n FROM ops_directory').first(),
+  // Open forgot-password requests are manager-only; operators never see them.
+  manage?(async()=>{try{return await db.prepare("SELECT employee_id,username,hits,requested_at FROM ops_reset_requests WHERE status='open' ORDER BY requested_at").all();}
+   catch{return {results:[]};}})():{results:[]}
  ]);
  const rows=auth?.results||[];
  const nameOf=id=>state.employees.find(e=>e.id===id)?.name||null;
  const mustChange=rows.filter(r=>r.must_change===1)
   .map(r=>({employeeId:r.employee_id,username:r.username,name:nameOf(r.employee_id)}));
+ const emails=manage?Object.fromEntries(rows.filter(r=>r.email).map(r=>[r.employee_id,r.email])):{};
+ const resetRequests=(requests?.results||[]).map(r=>({employeeId:r.employee_id,
+  username:r.username,name:nameOf(r.employee_id),hits:r.hits,requestedAt:r.requested_at}));
  return reply({ok:true,mustChange,changedCount:rows.length-mustChange.length,
-  totalAccounts:rows.length,directoryCount:directory?.n||0});
+  totalAccounts:rows.length,directoryCount:directory?.n||0,resetRequests,emails});
 }
 function temporaryPassword(){
  const sets=['ABCDEFGHJKLMNPQRSTUVWXYZ','abcdefghijkmnpqrstuvwxyz','23456789','!@#$%&*?'];
@@ -286,6 +425,9 @@ export async function resetPassword(db,ctx,body,reply){
  // Self-reset keeps the actor's current session (now must-change gated).
  if(self)statements.push(db.prepare(`UPDATE ops_sessions SET version=? WHERE digest=? AND ${guard}`)
   .bind(revision,digest,employeeId,revision,row.verifier));
+ statements.push(db.prepare(`UPDATE ops_reset_requests SET status='closed',closed_at=?,closed_by=?
+   WHERE employee_id=? AND status='open' AND ${guard}`)
+  .bind(Date.now(),actor.id,employeeId,employeeId,revision,row.verifier));
  statements.push(db.prepare(`INSERT INTO audit_logs(id,timestamp,payload) SELECT ?,?,? WHERE ${guard}`)
   .bind(log.id,log.timestamp,JSON.stringify(log),employeeId,revision,row.verifier));
  const result=await db.batch(statements);

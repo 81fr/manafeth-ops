@@ -190,3 +190,27 @@ test('employee-page password button shows for managers and own row only', async 
   assert.ok(texts(renderFor(EMP, EMP)).includes('تغيير كلمة السر'));
   assert.equal(renderFor(EMP, manager), null);
 });
+
+test('home password button: self change for all, reset picker for managers only', async () => {
+  const {createHomePasswordButton, createForgotPasswordButton} =
+    await import('../src/timetable/OpsPlus.js');
+  const manager = {id: 'EMP-02', name: 'مدير', accountStatus: 'نشط',
+    permissions: {manage_permissions: true}};
+  const renderHome = (actor) => {
+    const Button = createHomePasswordButton(fakeReact(),
+      () => ({state: {employees: [manager, EMP]}, currentUser: {employeeId: actor.id}}),
+      {request: async () => ({ok: true}), credentials: async () => ({ok: true})});
+    return Button();
+  };
+  const staffTexts = texts(renderHome(EMP));
+  assert.ok(staffTexts.some((t) => t.includes('تغيير كلمة السر')));
+  assert.ok(staffTexts.includes('شروط كلمة المرور الجديدة'));
+  assert.ok(!staffTexts.some((t) => t.includes('إعادة تعيين كلمة سر موظف')));
+  const managerTexts = texts(renderHome(manager));
+  assert.ok(managerTexts.some((t) => t.includes('إعادة تعيين كلمة سر موظف')));
+  // Pre-login forgot button renders without any session.
+  const Forgot = createForgotPasswordButton(fakeReact(), {forgot: async () => ({ok: true})});
+  const forgotTexts = texts(Forgot());
+  assert.ok(forgotTexts.includes('نسيت كلمة السر؟'));
+  assert.ok(forgotTexts.includes('إرسال طلب إعادة التعيين'));
+});

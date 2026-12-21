@@ -1,4 +1,4 @@
-import {authenticate,login,getPlan,swap,credentials,safeguard,permitted,filteredState,absenceCover,adminOverview,resetPassword,directoryImport} from './access.js';
+import {authenticate,login,getPlan,swap,credentials,safeguard,permitted,filteredState,absenceCover,adminOverview,resetPassword,directoryImport,forgotPassword,resetWithToken,setEmployeeEmail} from './access.js';
 
 const ORIGIN='https://81fr.github.io';
 const CORS_HEADERS = {
@@ -117,7 +117,7 @@ export default {
       let body={};
       if(post){
         if(!/^application\/json(?:;|$)/i.test(request.headers.get('content-type')||''))return denied(415);
-        const limit=path==='/api/login'?2048:(path==='/api/state'||path==='/api/directory/import')?1900000:700000;
+        const limit=(path==='/api/login'||path==='/api/forgot-password'||path==='/api/reset-password-token')?2048:(path==='/api/state'||path==='/api/directory/import')?1900000:700000;
         if(Number(request.headers.get('Content-Length')||0)>limit)return denied(413);
         const bytes=await request.arrayBuffer();
         if(bytes.byteLength>limit)return denied(413);
@@ -125,6 +125,8 @@ export default {
         if(!body||Array.isArray(body)||typeof body!=='object')return denied(400);
       }
       if(post&&path==='/api/login')return await login(env.DB,request,body,jsonResponse);
+      if(post&&path==='/api/forgot-password')return await forgotPassword(env.DB,request,body,jsonResponse,env);
+      if(post&&path==='/api/reset-password-token')return await resetWithToken(env.DB,request,body,jsonResponse);
       const ctx=await authenticate(request,env.DB);
       if(!ctx)return denied(401);
       const {actor,state}=ctx;
@@ -139,6 +141,7 @@ export default {
       if(post && path==='/api/absence/cover')return await absenceCover(env.DB,ctx,body,jsonResponse);
       if(!post && path==='/api/admin/overview')return await adminOverview(env.DB,ctx,jsonResponse);
       if(post && path==='/api/admin/reset-password')return await resetPassword(env.DB,ctx,body,jsonResponse);
+      if(post && path==='/api/admin/set-email')return await setEmployeeEmail(env.DB,ctx,body,jsonResponse);
       if(post && path==='/api/directory/import')return await directoryImport(env.DB,ctx,body,jsonResponse);
       body=safeguard(body);
       if (request.method === 'GET' && path === '/api/bootstrap') {

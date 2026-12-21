@@ -262,3 +262,84 @@ test('manager-set temporary password is accepted, never echoed or audited',async
  const audits=db.prepare('SELECT payload FROM audit_logs').all().map(r=>r.payload).join('\n');
  assert.ok(!audits.includes('TempPass99'));
 });
+test('forgot password: generic reply, manager-only visibility, rate limit, closes on reset',async()=>{
+ const {request,enroll,db}=fixture();
+ mutateEmployee(db,'EMP-31',{permissions:{manage_permissions:true}});
+ const target=await enroll('EMP-20');
+ const operator=await enroll('EMP-30');
+ const admin=await enroll('EMP-31');
+ // Existing and non-existing usernames get the identical generic reply.
+ const known=await request('forgot-password',{username:target.username});
+ const unknown=await request('forgot-password',{username:'no-such-user-xyz'});
+ assert.equal(known.status,200);assert.equal(unknown.status,200);
+ assert.deepEqual(known.body,unknown.body);
+ assert.equal(known.body.ok,true);
+ assert.ok(known.body.message.includes('المدير'));
+ // Only the real account recorded a request, once, refreshed on repeat.
+ await request('forgot-password',{username:target.username});
+ const open=db.prepare("SELECT * FROM ops_reset_requests WHERE status='open'").all();
+ assert.equal(open.length,1);
+ assert.equal(open[0].employee_id,'EMP-20');assert.equal(open[0].hits,2);
+ // Manager sees it in the overview; an operator does not.
+ const adminView=await request('admin/overview',null,admin.token);
+ assert.equal(adminView.body.resetRequests.length,1);
+ assert.equal(adminView.body.resetRequests[0].employeeId,'EMP-20');
+ const operatorView=await request('admin/overview',null,operator.token);
+ assert.deepEqual(operatorView.body.resetRequests,[]);
+ // No password changed by asking.
+ assert.equal((await request('login',{username:target.username,password:target.password})).status,200);
+ // Rate limit per username: 3 per window, then 429 with the generic text.
+ assert.equal((await request('forgot-password',{username:target.username})).status,200);
+ const limited=await request('forgot-password',{username:target.username});
+ assert.equal(limited.status,429);
+ assert.ok(limited.body.message.includes('المدير'));
+ // Manager reset closes the request.
+ const reset=await request('admin/reset-password',{employeeId:'EMP-20'},admin.token);
+ assert.equal(reset.status,200);
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM ops_reset_requests WHERE status='open'").get().n,0);
+ const closed=db.prepare("SELECT * FROM ops_reset_requests WHERE status='closed'").get();
+ assert.equal(closed.closed_by,'EMP-31');assert.ok(closed.closed_at>0);
+ assert.deepEqual((await request('admin/overview',null,admin.token)).body.resetRequests,[]);
+});
+test('email reset: manager links email, token mail via fake provider, single use',async()=>{
+ const {request,enroll,db,DB}=fixture();
+ const {forgotPassword,resetWithToken,setEmployeeEmail}=await import('../cloudflare-worker/access.js');
+ mutateEmployee(db,'EMP-31',{permissions:{manage_permissions:true}});
+ const target=await enroll('EMP-20');
+ const staff=await enroll('EMP-18');
+ const admin=await enroll('EMP-31');
+ // Only managers may set an email; invalid formats are refused.
+ assert.equal((await request('admin/set-email',{employeeId:'EMP-20',email:'a@b.co'},staff.token)).status,403);
+ assert.equal((await request('admin/set-email',{employeeId:'EMP-20',email:'not-an-email'},admin.token)).status,400);
+ const linked=await request('admin/set-email',{employeeId:'EMP-20',email:'Staff@Example.com'},admin.token);
+ assert.equal(linked.status,200);assert.equal(linked.body.email,'staff@example.com');
+ // Emails are visible to managers in the overview, never to operators.
+ assert.equal((await request('admin/overview',null,admin.token)).body.emails['EMP-20'],'staff@example.com');
+ const operator=await enroll('EMP-30');
+ assert.deepEqual((await request('admin/overview',null,operator.token)).body.emails,{});
+ // Audit keeps only the masked address.
+ const audits=db.prepare('SELECT payload FROM audit_logs').all().map(r=>r.payload).join('\n');
+ assert.ok(!audits.includes('staff@example.com'));assert.ok(audits.includes('s***@example.com'));
+ // Forgot with a fake Resend: mail sent, no manager request recorded.
+ const sent=[];
+ const env={RESEND_API_KEY:'test-key',RESET_FROM_EMAIL:'Manafeth <reset@example.com>',
+  fetchFn:async(url,opts)=>{sent.push({url,opts});return {ok:true,status:200};}};
+ const reply=(body,status=200)=>({status,body});
+ const req=new Request('https://test.invalid/api/forgot-password',{method:'POST',
+  headers:{'CF-Connecting-IP':'203.0.113.9'}});
+ const forgot=await forgotPassword(DB,req,{username:target.username},reply,env);
+ assert.equal(forgot.status,200);
+ assert.equal(sent.length,1);
+ assert.equal(sent[0].url,'https://api.resend.com/emails');
+ const mail=JSON.parse(sent[0].opts.body);
+ assert.deepEqual(mail.to,['staff@example.com']);
+ const token=/#reset=([A-Za-z0-9_-]{43})/.exec(mail.text)[1];
+ assert.equal(db.prepare("SELECT COUNT(*) n FROM ops_reset_requests WHERE status='open'").get().n,0);
+ // Token works once; password changes, sessions revoked, reuse refused.
+ const reset=await request('reset-password-token',{token,newPassword:'EmailedPass99'});
+ assert.equal(reset.status,200);
+ assert.equal((await request('bootstrap',null,target.token)).status,401);
+ assert.equal((await request('login',{username:target.username,password:'EmailedPass99'})).status,200);
+ assert.equal((await request('reset-password-token',{token,newPassword:'AnotherPass99'})).status,400);
+ assert.equal((await request('reset-password-token',{token:'A'.repeat(43),newPassword:'AnotherPass99'})).status,400);
+});
