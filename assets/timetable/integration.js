@@ -135,12 +135,27 @@ export async function integrate(original,root) {
   replace('children:[e.jsx("div",{style:{display:"flex",gap:4,background:"var(--card-bg)",padding:4,borderRadius:10',
     'children:[e.jsx(OpsHomePasswordButton,{}),e.jsx("div",{style:{display:"flex",gap:4,background:"var(--card-bg)",padding:4,borderRadius:10');
   replace('function lt({status:l,size:i="md"})','const OpsSwapButton=createSwapButton(h,Et);const OpsPlusButton=createOpsPlus(h,Et,opsPlusApi);const OpsEmployeePasswordButton=createEmployeePasswordButton(h,Et,opsPlusApi);const OpsHomePasswordButton=createHomePasswordButton(h,Et,opsPlusApi);const OpsForgotPasswordButton=createForgotPasswordButton(h,opsPlusApi);function lt({status:l,size:i="md"})');
-  const imports=`import {project as opsProject,sourceTeacher as opsSource} from "./timetable/roster.js?v=2026.12.21-2";
-    import {createSwapButton} from "./timetable/SwapButton.js?v=2026.12.21-2";
-    import {createOpsPlus,createEmployeePasswordButton,createHomePasswordButton,createForgotPasswordButton} from "./timetable/OpsPlus.js?v=2026.12.21-2";
-    import {createGateway,clean as opsClean} from "./timetable/gateway.js?v=2026.12.21-2";
+  // Traof ranks: a supervisor/teacher may evaluate up to 6 students per
+  // period (was 3), so the daily total across the three periods is 18.
+  // The published bundle is newer than this source tree, so the limit,
+  // its slots and every label are patched here at load time; the bundle
+  // itself stays byte-identical to the pinned digest above.
+  replace('ms=20,As=60,At=3,jm=9', 'ms=20,As=60,At=6,jm=18');
+  replace('children:[0,1,2].map(g=>{const G=f[g];', 'children:[0,1,2,3,4,5].map(g=>{const G=f[g];');
+  replace('"3 طلاب لكل فترة', '"6 طلاب لكل فترة');
+  replace('"3 طلاب في كل فترة (الأولى / الثانية / الثالثة) لكل معلم"', '"6 طلاب في كل فترة (الأولى / الثانية / الثالثة) لكل معلم"');
+  replace('"🎯 الرصد السريع (3 طلاب/فترة)"', '"🎯 الرصد السريع (6 طلاب/فترة)"');
+  replace('"اكتمل رصد 3 طلاب في "', '"اكتمل رصد 6 طلاب في "');
+  replace('مراتب تراؤف — رصد نقاط تميز الطلاب (3 طلاب/يوم)"', 'مراتب تراؤف — رصد نقاط تميز الطلاب (6 طلاب/فترة)"');
+  replace('(3/3)', '(6/6)');
+  replace('(9/9)', '(18/18)');
+  code = code.split('TEACHER_PERIOD_MAXED_3').join('TEACHER_PERIOD_MAXED_6');
+  const imports=`import {project as opsProject,sourceTeacher as opsSource} from "./timetable/roster.js?v=2026.12.21-3";
+    import {createSwapButton} from "./timetable/SwapButton.js?v=2026.12.21-3";
+    import {createOpsPlus,createEmployeePasswordButton,createHomePasswordButton,createForgotPasswordButton} from "./timetable/OpsPlus.js?v=2026.12.21-3";
+    import {createGateway,clean as opsClean} from "./timetable/gateway.js?v=2026.12.21-3";
     const opsPlusApi={request:null,credentials:null,forgot:null,resetToken:null};
-    import {escapeText as opsEscape,escapeFields as opsEscapeFields,setupPrint as opsPrint} from "./timetable/reports.js?v=2026.12.21-2";`;
+    import {escapeText as opsEscape,escapeFields as opsEscapeFields,setupPrint as opsPrint} from "./timetable/reports.js?v=2026.12.21-3";`;
   return (imports+'\n'+code).replace(/from\s*"\.\/([a-zA-Z0-9_./-]+\.js(?:\?[^"]*)?)"/g,
     (_,path)=>'from '+JSON.stringify(new URL(path,root).href));
 }
