@@ -1,5 +1,5 @@
-import {CAMP} from './campData.js?v=2026.12.23-9';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-9';
+import {CAMP} from './campData.js?v=2026.12.23-10';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-10';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -226,6 +226,38 @@ export function personalGrid(person) {
     rows: [...head, ...body, ...foot].map((cells) => ({cells}))};
 }
 
+// Every sheet of Faisal's workbook is in the platform (2026-12-23): picking
+// a stage shows its stage table(s) + its تفصيل sheet, exactly as in Excel.
+// His Word draft (مسودة المرحلة المتوسطة) is formatting only — the
+// «شتاء تراؤف | الدليل التنفيذي» banner + title + meta line — never data;
+// all content below comes from the Excel sheets.
+export const CAMP_STAGES = [
+  {id: 'primary', label: 'الابتدائي', icon: '🌱',
+    sheets: ['جدول الأولية', 'جدول العليا', 'تفصيل الابتدائي']},
+  {id: 'middle', label: 'المتوسط', icon: '🚀',
+    sheets: ['جدول المتوسط', 'تفصيل المتوسط']},
+  {id: 'secondary', label: 'الثانوي', icon: '🏆',
+    sheets: ['جدول الثانوي', 'تفصيل الثانوي']},
+];
+export function stageHeaderGrid(stage) {
+  const detail = CAMP.sheets[stage.sheets.at(-1)];
+  const subtitle = detail?.rows?.[1]?.cells?.[0]?.v || CAMP.date;
+  const rows = [
+    [{v: 'شتاء تراؤف  |  الدليل التنفيذي', bg: NAVY, fg: YELLOW, b: true, s: 18}],
+    [{v: `جدول فعاليات المرحلة ${stage.label === 'الابتدائي' ? 'الابتدائية' :
+        stage.label === 'المتوسط' ? 'المتوسطة' : 'الثانوية'}`,
+      bg: YELLOW, fg: NAVY, b: true, s: 30}],
+    [{v: subtitle, bg: CREAM, fg: NAVY, b: true, s: 14}],
+  ].map((cells) => ({cells}));
+  return {widths: [171], rows};
+}
+export function stageGrids(stageId) {
+  const stage = CAMP_STAGES.find((s) => s.id === stageId);
+  if (!stage) return [];
+  return [stageHeaderGrid(stage),
+    ...stage.sheets.map((name) => CAMP.sheets[name]).filter(Boolean)];
+}
+
 function gridHtml(grid, title) {
   const cols = grid.widths.map((w) => `<col style="width:${w * 7}px">`).join('');
   const rows = grid.rows.map((r) => '<tr>' + r.cells.map((c) => {
@@ -241,11 +273,26 @@ function gridHtml(grid, title) {
     `</style></head><body><table><colgroup>${cols}</colgroup>${rows}</table></body></html>`;
 }
 
-function printGrid(grid, title) {
+function printGrid(grid, title) { printGrids([grid], title); }
+function printGrids(grids, title) {
   const win = window.open('', '_blank');
   if (!win) { alert('اسمح بالنوافذ المنبثقة للطباعة.'); return; }
   win.opener = null;
-  win.document.write(gridHtml(grid, title));
+  const tables = grids.map((g) => {
+    const cols = g.widths.map((w) => `<col style="width:${w * 7}px">`).join('');
+    const rows = g.rows.map((r) => '<tr>' + r.cells.map((c) => {
+      const span = c.span ? ` rowspan="${c.span[0]}" colspan="${c.span[1]}"` : '';
+      const style = `background:${c.bg || '#fff'};color:${c.fg || NAVY};` +
+        `font-weight:${c.b ? 800 : 400};font-size:${Math.max(11, (c.s || 12))}px;` +
+        'border:1px solid #b9c6cb;padding:6px;text-align:center;vertical-align:middle;white-space:pre-line';
+      return `<td${span} style="${style}">${esc(c.v ?? '')}</td>`;
+    }).join('') + '</tr>').join('');
+    return `<table style="margin-bottom:18px"><colgroup>${cols}</colgroup>${rows}</table>`;
+  }).join('');
+  win.document.write(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">` +
+    `<title>${esc(title)}</title><style>@page{size:A3 landscape;margin:8mm}` +
+    `body{font-family:${FONT};margin:0}table{border-collapse:collapse;width:100%}` +
+    `</style></head><body>${tables}</body></html>`);
   win.document.close();
   setTimeout(() => { win.focus(); win.print(); }, 350);
 }
@@ -314,8 +361,20 @@ function gridCanvas(grid) {
   return canvas;
 }
 
-async function pdfBlob(grid) {
-  const canvas = gridCanvas(grid);
+async function pdfBlob(grids) {
+  const list = Array.isArray(grids) ? grids : [grids];
+  const parts = list.map(gridCanvas);
+  const gap = 28;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(...parts.map((c) => c.width));
+  canvas.height = parts.reduce((a, c) => a + c.height, 0) + gap * (parts.length - 1);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  let y = 0;
+  for (const part of parts) {
+    ctx.drawImage(part, canvas.width - part.width, y);
+    y += part.height + gap;
+  }
   const jpeg = new Uint8Array(await (await new Promise((res) =>
     canvas.toBlob(res, 'image/jpeg', 0.92))).arrayBuffer());
   return new Blob([pdfFromJpeg(jpeg, canvas.width, canvas.height)],
@@ -486,21 +545,32 @@ export function createCamp(React, useOps, api) {
     const viewedId = picked ? picked.id : currentUser?.employeeId;
     const onLeave = isOnCampLeave(viewedId, viewed);
     const person = campPersonFor(viewedId, viewed?.name || currentUser?.name);
-    const personal = tab !== 'general';
-    const grid = personal && person ? personalGrid(person)
-      : gridWithStudents(CAMP.general, links);
+    const personal = tab === 'mine' || tab === 'person';
+    const stage = CAMP_STAGES.find((x) => tab === 'stage:' + x.id);
+    const grids = personal
+      ? (person ? [personalGrid(person)] : [])
+      : tab === 'general' ? [gridWithStudents(CAMP.general, links)]
+      : tab === 'tasks' ? [CAMP.sheets['مهام الموظفين']]
+      : stage ? stageGrids(stage.id) : [];
+    const grid = grids[0] || CAMP.general;
     const title = personal
       ? `مهام المخيم — ${person?.name || viewed?.name || ''}`
+      : tab === 'tasks' ? 'مهام موظفي مخيم تراؤف الشتوي'
+      : stage ? `جدول فعاليات المرحلة ${stage.label} — مخيم تراؤف الشتوي`
       : 'جدول فعاليات مخيم تراؤف الشتوي';
-    const file = (personal ? 'مهام-المخيم' : 'جدول-مخيم-تراؤف-الشتوي') + '.pdf';
-    const naturalW = grid.widths.reduce((a, b) => a + b, 0) * 7;
+    const file = (personal ? 'مهام-المخيم'
+      : tab === 'tasks' ? 'مهام-موظفي-المخيم'
+      : stage ? 'مخيم-تراؤف-' + stage.label
+      : 'جدول-مخيم-تراؤف-الشتوي') + '.pdf';
+    const naturalW = Math.max(...grids.map((g) =>
+      g.widths.reduce((a, b) => a + b, 0) * 7), 1);
     const fit = boxW ? Math.min(1, boxW / naturalW) : 1;
     const scale = zoom ?? fit;
     const setScale = (v) => setZoom(Math.min(2, Math.max(fit, v)));
 
-    const placed = personal ? [] : placedCells(CAMP.general);
+    const placed = tab === 'general' ? placedCells(CAMP.general) : [];
     const cell = (c, i, ri, col) => {
-      const key = personal ? null : activityKey(ri, col, c.v);
+      const key = tab === 'general' ? activityKey(ri, col, c.v) : null;
       const linked = key ? (linksByKey.get(key) || []) : [];
       return h('td', {
         key: i, rowSpan: c.span?.[0], colSpan: c.span?.[1],
@@ -529,17 +599,28 @@ export function createCamp(React, useOps, api) {
               fontWeight: 800, fontFamily: FONT, fontSize: 12}},
             '＋ إضافة طالب')));
     };
-    const table = h('table', {
-      ref: tableRef, className: 'camp-table',
-      style: {borderCollapse: 'collapse', width: naturalW, minWidth: naturalW,
+    const renderGrid = (g, gi) => {
+      const w = g.widths.reduce((a, b) => a + b, 0) * 7;
+      const src = tab === 'general' && gi === 0 ? CAMP.general : g;
+      return h('table', {
+        key: gi, className: 'camp-table',
+        style: {borderCollapse: 'collapse', width: w, minWidth: w,
+          marginBottom: 22, boxShadow: '0 6px 24px rgba(18,52,61,0.18)',
+          borderRadius: 10, overflow: 'hidden'}},
+        h('colgroup', null, g.widths.map((cw, i) =>
+          h('col', {key: i, style: {width: cw * 7}}))),
+        h('tbody', null, src.rows.map((r, ri) => {
+          const cols = placed.filter((c) => c.row === ri).map((c) => c.col);
+          return h('tr', {key: ri},
+            r.cells.map((c, i) => cell(c, i, ri,
+              tab === 'general' ? cols[i] : i)));
+        })));
+    };
+    const table = h('div', {
+      ref: tableRef, className: 'camp-tables',
+      style: {width: naturalW, minWidth: naturalW,
         transform: `scale(${scale})`, transformOrigin: 'top right'}},
-      h('colgroup', null, grid.widths.map((w, i) =>
-        h('col', {key: i, style: {width: w * 7}}))),
-      h('tbody', null, (personal ? grid : CAMP.general).rows.map((r, ri) => {
-        const cols = placed.filter((c) => c.row === ri).map((c) => c.col);
-        return h('tr', {key: ri},
-          r.cells.map((c, i) => cell(c, i, ri, personal ? i : cols[i])));
-      })));
+      grids.map(renderGrid));
     const btn = (label, onClick, primary, label2) => h('button', {
       type: 'button', disabled: busy, onClick, 'aria-label': label2 || undefined,
       className: 'camp-btn',
@@ -565,6 +646,9 @@ export function createCamp(React, useOps, api) {
           '🏕️ مخيم تراؤف الشتوي — ', CAMP.date),
         btn('جدولي الخاص', () => setTab('mine'), tab === 'mine'),
         btn('الجدول العام', () => setTab('general'), tab === 'general'),
+        btn('مهام الموظفين', () => setTab('tasks'), tab === 'tasks'),
+        CAMP_STAGES.map((x) => btn(x.icon + ' ' + x.label,
+          () => setTab('stage:' + x.id), tab === 'stage:' + x.id)),
         manager && h('select', {
           className: 'camp-picker',
           'aria-label': 'اختر موظفًا لعرض جدوله في المخيم',
@@ -582,9 +666,9 @@ export function createCamp(React, useOps, api) {
         btn('−', () => setScale(scale / 1.25), false, 'تصغير الجدول'),
         btn('ملء الشاشة', () => setZoom(null), zoom === null),
         btn('＋', () => setScale(scale * 1.25), false, 'تكبير الجدول'),
-        btn('🖨️ طباعة', () => printGrid(grid, title)),
-        btn('📄 PDF', act(() => deliverPdf(grid, file, false))),
-        btn('📤 مشاركة PDF', act(() => deliverPdf(grid, file, true)))),
+        btn('🖨️ طباعة', () => printGrids(grids, title)),
+        btn('📄 PDF', act(() => deliverPdf(grids, file, false))),
+        btn('📤 مشاركة PDF', act(() => deliverPdf(grids, file, true)))),
       adding && manager && h('div', {style: {display: 'flex', flexWrap: 'wrap',
         gap: 8, alignItems: 'center', background: SKY, borderRadius: 12,
         padding: 10, marginBottom: 12}},
