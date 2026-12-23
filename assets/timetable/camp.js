@@ -1,5 +1,5 @@
-import {CAMP} from './campData.js?v=2026.12.23-7';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-7';
+import {CAMP} from './campData.js?v=2026.12.23-8';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-8';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -340,13 +340,29 @@ export function gridWithStudents(grid, links = []) {
   })};
 }
 
+// Camp is a real section inside the platform (Faisal 2026-12-23: no popup):
+// the sidebar item navigates to it like every other section, and the table
+// is scaled down to fit the screen width whole — like zooming the page out —
+// with +/− buttons and pinch to zoom in smoothly. No horizontal scrolling.
 export function createCamp(React, useOps, api) {
   const h = React.createElement;
-  return function CampNavButton() {
+  function CampNavButton({active, onNavigate}) {
+    return h('button', {
+      type: 'button', className: 'nav-item' + (active ? ' active' : ''),
+      style: {border: `1.5px solid ${BLUE}`,
+        background: active ? undefined : 'rgba(89,182,231,0.14)', fontWeight: 800},
+      onClick: () => onNavigate?.('camp'),
+    },
+      h('span', {className: 'nav-icon-box'}, '🏕️'),
+      h('span', null, 'مخيم تراؤف الشتوي'),
+      h('span', {className: 'nav-badge',
+        style: {background: NAVY, color: YELLOW, fontSize: '0.62rem'}}, 'الخميس'));
+  }
+
+  function CampPage() {
     const {state, currentUser} = useOps();
     const manager = isCampManager(currentUser?.employeeId);
-    const [open, setOpen] = React.useState(false);
-    const [tab, setTab] = React.useState('mine');
+    const [tab, setTab] = React.useState(manager ? 'general' : 'mine');
     const [pickedId, setPickedId] = React.useState('');
     const [busy, setBusy] = React.useState(false);
     const [links, setLinks] = React.useState([]);
@@ -354,28 +370,38 @@ export function createCamp(React, useOps, api) {
     const [studentName, setStudentName] = React.useState('');
     const [suggestions, setSuggestions] = React.useState([]);
     const [linkError, setLinkError] = React.useState('');
-    const dialog = React.useRef(null);
-    const tableWrap = React.useRef(null);
-    // Each tab starts at the table's first columns (RTL scroll resets).
-    React.useEffect(() => { if (tableWrap.current) tableWrap.current.scrollLeft = 0; },
-      [tab, pickedId, open]);
-    // Native <dialog> (top layer): the camp button lives in the sidebar,
-    // whose mobile transform would otherwise become the containing block
-    // for a position:fixed overlay and squeeze/shift it on phones.
+    const [zoom, setZoom] = React.useState(null); // null = fit whole table
+    const [boxW, setBoxW] = React.useState(0);
+    const [tableH, setTableH] = React.useState(0);
+    const boxRef = React.useRef(null);
+    const tableRef = React.useRef(null);
+    const pinch = React.useRef(null);
+
     React.useEffect(() => {
-      const el = dialog.current;
-      if (!el) return;
-      if (open && !el.open) el.showModal?.();
-      if (!open && el.open) el.close?.();
-    }, [open]);
-    React.useEffect(() => {
-      if (!open || !api?.request) return;
+      if (!api?.request) return;
       let live = true;
       api.request('/api/camp/student-links')
         .then((r) => { if (live && r?.ok) setLinks(r.links || []); })
         .catch(() => {});
       return () => { live = false; };
-    }, [open]);
+    }, []);
+    React.useEffect(() => { setZoom(null); }, [tab, pickedId]);
+    React.useEffect(() => {
+      const el = boxRef.current;
+      if (!el) return;
+      const measure = () => {
+        setBoxW(el.clientWidth);
+        if (tableRef.current) setTableH(tableRef.current.offsetHeight);
+      };
+      measure();
+      const ro = typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(measure) : null;
+      ro?.observe(el);
+      if (tableRef.current) ro?.observe(tableRef.current);
+      window.addEventListener('resize', measure);
+      return () => { ro?.disconnect(); window.removeEventListener('resize', measure); };
+    });
+
     const linksByKey = new Map();
     for (const l of links) {
       if (!linksByKey.has(l.activityKey)) linksByKey.set(l.activityKey, []);
@@ -432,6 +458,10 @@ export function createCamp(React, useOps, api) {
       ? `مهام المخيم — ${person?.name || viewed?.name || ''}`
       : 'جدول فعاليات مخيم تراؤف الشتوي';
     const file = (personal ? 'مهام-المخيم' : 'جدول-مخيم-تراؤف-الشتوي') + '.pdf';
+    const naturalW = grid.widths.reduce((a, b) => a + b, 0) * 7;
+    const fit = boxW ? Math.min(1, boxW / naturalW) : 1;
+    const scale = zoom ?? fit;
+    const setScale = (v) => setZoom(Math.min(2, Math.max(fit, v)));
 
     const placed = personal ? [] : placedCells(CAMP.general);
     const cell = (c, i, ri, col) => {
@@ -464,18 +494,19 @@ export function createCamp(React, useOps, api) {
               fontWeight: 800, fontFamily: FONT, fontSize: 12}},
             '＋ إضافة طالب')));
     };
-    const table = h('div', {className: 'camp-tablewrap', ref: tableWrap},
-      h('table', {className: personal ? 'camp-table camp-personal' : 'camp-table',
-        style: {borderCollapse: 'collapse', width: '100%', minWidth: personal ? 720 : 1280}},
-        h('colgroup', null, grid.widths.map((w, i) =>
-          h('col', {key: i, style: {width: w * 7}}))),
-        h('tbody', null, (personal ? grid : CAMP.general).rows.map((r, ri) => {
-          const cols = placed.filter((c) => c.row === ri).map((c) => c.col);
-          return h('tr', {key: ri},
-            r.cells.map((c, i) => cell(c, i, ri, personal ? i : cols[i])));
-        }))));
-    const btn = (label, onClick, primary) => h('button', {
-      type: 'button', disabled: busy, onClick,
+    const table = h('table', {
+      ref: tableRef, className: 'camp-table',
+      style: {borderCollapse: 'collapse', width: naturalW, minWidth: naturalW,
+        transform: `scale(${scale})`, transformOrigin: 'top right'}},
+      h('colgroup', null, grid.widths.map((w, i) =>
+        h('col', {key: i, style: {width: w * 7}}))),
+      h('tbody', null, (personal ? grid : CAMP.general).rows.map((r, ri) => {
+        const cols = placed.filter((c) => c.row === ri).map((c) => c.col);
+        return h('tr', {key: ri},
+          r.cells.map((c, i) => cell(c, i, ri, personal ? i : cols[i])));
+      })));
+    const btn = (label, onClick, primary, label2) => h('button', {
+      type: 'button', disabled: busy, onClick, 'aria-label': label2 || undefined,
       className: 'camp-btn',
       style: {minHeight: 44, padding: '8px 16px', borderRadius: 10, cursor: 'pointer',
         border: `1.5px solid ${NAVY}`, fontWeight: 800, fontFamily: FONT,
@@ -485,82 +516,81 @@ export function createCamp(React, useOps, api) {
       setBusy(true);
       try { await fn(); } finally { setBusy(false); }
     };
+    const touchDist = (t) => Math.hypot(
+      t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
 
-    return h(React.Fragment, null,
-      h('button', {
-        type: 'button', className: 'nav-item',
-        style: {border: `1.5px solid ${BLUE}`, background: 'rgba(89,182,231,0.14)', fontWeight: 800},
-        onClick: () => { setTab(manager ? 'general' : 'mine'); setOpen(true); },
-      },
-        h('span', {className: 'nav-icon-box'}, '🏕️'),
-        h('span', null, 'مخيم تراؤف الشتوي'),
-        h('span', {className: 'nav-badge',
-          style: {background: NAVY, color: YELLOW, fontSize: '0.62rem'}}, 'الخميس')),
-      h('dialog', {
-        ref: dialog, dir: 'rtl', className: 'ts-dialog camp-dialog',
-        'aria-label': 'مخيم تراؤف الشتوي',
-        onCancel: () => setOpen(false),
-        onClick: (e) => {
-          // Backdrop click (outside the dialog box) closes it.
-          const r = e.currentTarget.getBoundingClientRect();
-          if (e.clientX < r.left || e.clientX > r.right ||
-              e.clientY < r.top || e.clientY > r.bottom) setOpen(false);
+    return h('section', {className: 'camp-page', dir: 'rtl',
+      'aria-label': 'مخيم تراؤف الشتوي',
+      style: {background: '#fff', borderRadius: 16, padding: 14,
+        boxSizing: 'border-box', fontFamily: FONT, maxWidth: '100%'}},
+      h('div', {className: 'camp-head', style: {display: 'flex', flexWrap: 'wrap',
+        gap: 8, alignItems: 'center', marginBottom: 12}},
+        h('strong', {className: 'camp-title',
+          style: {fontSize: '1.15rem', color: NAVY, marginInlineEnd: 'auto'}},
+          '🏕️ مخيم تراؤف الشتوي — ', CAMP.date),
+        btn('جدولي الخاص', () => setTab('mine'), tab === 'mine'),
+        btn('الجدول العام', () => setTab('general'), tab === 'general'),
+        manager && h('select', {
+          className: 'camp-picker',
+          'aria-label': 'اختر موظفًا لعرض جدوله في المخيم',
+          value: tab === 'person' ? pickedId : '',
+          onChange: (e) => { setPickedId(e.target.value);
+            setTab(e.target.value ? 'person' : 'general'); },
+          style: {minHeight: 44, padding: '8px 12px', borderRadius: 10, fontSize: 16,
+            border: `1.5px solid ${NAVY}`, fontWeight: 800, fontFamily: FONT,
+            background: tab === 'person' ? NAVY : '#fff',
+            color: tab === 'person' ? YELLOW : NAVY, maxWidth: 260},
         },
-      },
-        open && h('div', {className: 'camp-inner',
-          style: {background: '#fff', fontFamily: FONT}},
-          h('div', {className: 'camp-head', style: {display: 'flex', flexWrap: 'wrap', gap: 8,
-            alignItems: 'center', marginBottom: 12}},
-            h('strong', {className: 'camp-title',
-              style: {fontSize: '1.15rem', color: NAVY, marginInlineEnd: 'auto'}},
-              '🏕️ مخيم تراؤف الشتوي — ', CAMP.date),
-            btn('جدولي الخاص', () => setTab('mine'), tab === 'mine'),
-            btn('الجدول العام', () => setTab('general'), tab === 'general'),
-            manager && h('select', {
-              className: 'camp-picker',
-              'aria-label': 'اختر موظفًا لعرض جدوله في المخيم',
-              value: tab === 'person' ? pickedId : '',
-              onChange: (e) => { setPickedId(e.target.value);
-                setTab(e.target.value ? 'person' : 'general'); },
-              style: {minHeight: 44, padding: '8px 12px', borderRadius: 10, fontSize: 16,
-                border: `1.5px solid ${NAVY}`, fontWeight: 800, fontFamily: FONT,
-                background: tab === 'person' ? NAVY : '#fff',
-                color: tab === 'person' ? YELLOW : NAVY, maxWidth: 260},
-            },
-              h('option', {value: ''}, '👤 جدول موظف…'),
-              employees.map((e) => h('option', {key: e.id, value: e.id},
-                e.name + (isOnCampLeave(e.id, e) ? ' (إجازة)' : '')))),
-            btn('🖨️ طباعة', () => printGrid(grid, title)),
-            btn('📄 PDF', act(() => deliverPdf(grid, file, false))),
-            btn('📤 مشاركة PDF', act(() => deliverPdf(grid, file, true))),
-            btn('إغلاق', () => setOpen(false))),
-          adding && manager && h('div', {style: {display: 'flex', flexWrap: 'wrap',
-            gap: 8, alignItems: 'center', background: SKY, borderRadius: 12,
-            padding: 10, marginBottom: 12}},
-            h('strong', {style: {color: NAVY}},
-              'ربط طالب بفعالية: ', adding.title),
-            h('input', {value: studentName, list: 'camp-students',
-              placeholder: 'اسم الطالب…', 'aria-label': 'اسم الطالب',
-              onChange: (e) => searchStudents(e.target.value),
-              onKeyDown: (e) => { if (e.key === 'Enter') addStudent(); },
-              style: {minHeight: 42, padding: '8px 12px', borderRadius: 10,
-                border: `1.5px solid ${NAVY}`, fontFamily: FONT, fontSize: 16,
-                flex: '1 1 220px', minWidth: 0}}),
-            h('datalist', {id: 'camp-students'},
-              suggestions.map((x) => h('option', {key: x.id, value: x.name}))),
-            btn('إضافة', addStudent, true),
-            btn('إلغاء', () => setAdding(null)),
-            linkError && h('span', {style: {color: '#b00020', fontWeight: 700}}, linkError)),
-          !adding && linkError && h('p', {style: {color: '#b00020', fontWeight: 700}}, linkError),
-          personal && onLeave
-            ? h('p', {style: {textAlign: 'center', padding: 28, color: NAVY, fontWeight: 700}},
-                `🌴 ${viewed?.name || ''} في إجازة، فما عنده مهام في مخيم تراؤف الشتوي.`)
-            : personal && !person
-              ? h('p', {style: {textAlign: 'center', padding: 28, color: NAVY, fontWeight: 700}},
-                  'بحثنا بالاسم في جدول المخيم العام وفريق العمل وما لقينا فعالية مرتبطة، شوف «الجدول العام» لكل الفعاليات.')
-              : h(React.Fragment, null,
-                  !personal && h('p', {className: 'camp-hint'},
-                    '↔️ مرّر الجدول يمينًا ويسارًا لعرض كل الأعمدة'),
-                  table))));
-  };
+          h('option', {value: ''}, '👤 جدول موظف…'),
+          employees.map((e) => h('option', {key: e.id, value: e.id},
+            e.name + (isOnCampLeave(e.id, e) ? ' (إجازة)' : '')))),
+        btn('−', () => setScale(scale / 1.25), false, 'تصغير الجدول'),
+        btn('ملء الشاشة', () => setZoom(null), zoom === null),
+        btn('＋', () => setScale(scale * 1.25), false, 'تكبير الجدول'),
+        btn('🖨️ طباعة', () => printGrid(grid, title)),
+        btn('📄 PDF', act(() => deliverPdf(grid, file, false))),
+        btn('📤 مشاركة PDF', act(() => deliverPdf(grid, file, true)))),
+      adding && manager && h('div', {style: {display: 'flex', flexWrap: 'wrap',
+        gap: 8, alignItems: 'center', background: SKY, borderRadius: 12,
+        padding: 10, marginBottom: 12}},
+        h('strong', {style: {color: NAVY}},
+          'ربط طالب بفعالية: ', adding.title),
+        h('input', {value: studentName, list: 'camp-students',
+          placeholder: 'اسم الطالب…', 'aria-label': 'اسم الطالب',
+          onChange: (e) => searchStudents(e.target.value),
+          onKeyDown: (e) => { if (e.key === 'Enter') addStudent(); },
+          style: {minHeight: 42, padding: '8px 12px', borderRadius: 10,
+            border: `1.5px solid ${NAVY}`, fontFamily: FONT, fontSize: 16,
+            flex: '1 1 220px', minWidth: 0}}),
+        h('datalist', {id: 'camp-students'},
+          suggestions.map((x) => h('option', {key: x.id, value: x.name}))),
+        btn('إضافة', addStudent, true),
+        btn('إلغاء', () => setAdding(null)),
+        linkError && h('span', {style: {color: '#b00020', fontWeight: 700}}, linkError)),
+      !adding && linkError && h('p', {style: {color: '#b00020', fontWeight: 700}}, linkError),
+      personal && onLeave
+        ? h('p', {style: {textAlign: 'center', padding: 28, color: NAVY, fontWeight: 700}},
+            `🌴 ${viewed?.name || ''} في إجازة، فما عنده مهام في مخيم تراؤف الشتوي.`)
+        : personal && !person
+          ? h('p', {style: {textAlign: 'center', padding: 28, color: NAVY, fontWeight: 700}},
+              'بحثنا بالاسم في جدول المخيم العام وفريق العمل وما لقينا فعالية مرتبطة، شوف «الجدول العام» لكل الفعاليات.')
+          : h('div', {
+              className: 'camp-viewport', ref: boxRef,
+              style: {overflow: 'auto', maxWidth: '100%',
+                height: tableH ? Math.ceil(tableH * scale) + 4 : undefined,
+                WebkitOverflowScrolling: 'touch', touchAction: 'pan-x pan-y'},
+              onTouchStart: (e) => {
+                if (e.touches.length === 2)
+                  pinch.current = {d: touchDist(e.touches), scale};
+              },
+              onTouchMove: (e) => {
+                if (e.touches.length === 2 && pinch.current)
+                  setScale(pinch.current.scale * touchDist(e.touches) / pinch.current.d);
+              },
+              onTouchEnd: () => { pinch.current = null; },
+            }, h('div', {style: {width: Math.ceil(naturalW * scale),
+                height: tableH ? Math.ceil(tableH * scale) : undefined,
+                overflow: 'hidden'}}, table)));
+  }
+  return {Nav: CampNavButton, Page: CampPage};
 }
