@@ -134,7 +134,11 @@ export async function integrate(original,root) {
   // flex actions on mobile.
   replace('children:[e.jsx("div",{style:{display:"flex",gap:4,background:"var(--card-bg)",padding:4,borderRadius:10',
     'children:[e.jsx(OpsHomePasswordButton,{}),e.jsx("div",{style:{display:"flex",gap:4,background:"var(--card-bg)",padding:4,borderRadius:10');
-  replace('function lt({status:l,size:i="md"})','const OpsSwapButton=createSwapButton(h,Et);const OpsPlusButton=createOpsPlus(h,Et,opsPlusApi);const OpsEmployeePasswordButton=createEmployeePasswordButton(h,Et,opsPlusApi);const OpsHomePasswordButton=createHomePasswordButton(h,Et,opsPlusApi);const OpsForgotPasswordButton=createForgotPasswordButton(h,opsPlusApi);function lt({status:l,size:i="md"})');
+  // Camp section in the sidebar, right after «جدولي الدراسي واليومي»:
+  // opens on the signed-in teacher's own camp tasks, general table optional.
+  replace('children:"جدولي الدراسي واليومي"})]}),e.jsxs("button",{type:"button",className:`nav-item ${he==="traof-ranks"',
+    'children:"جدولي الدراسي واليومي"})]}),e.jsx(OpsCampButton,{}),e.jsxs("button",{type:"button",className:`nav-item ${he==="traof-ranks"');
+  replace('function lt({status:l,size:i="md"})','const OpsSwapButton=createSwapButton(h,Et);const OpsPlusButton=createOpsPlus(h,Et,opsPlusApi);const OpsEmployeePasswordButton=createEmployeePasswordButton(h,Et,opsPlusApi);const OpsHomePasswordButton=createHomePasswordButton(h,Et,opsPlusApi);const OpsForgotPasswordButton=createForgotPasswordButton(h,opsPlusApi);const OpsCampButton=createCamp(h,Et);function lt({status:l,size:i="md"})');
   // Traof ranks: a supervisor/teacher may evaluate up to 6 students per
   // period (was 3), so the daily total across the three periods is 18.
   // The published bundle is newer than this source tree, so the limit,
@@ -150,12 +154,13 @@ export async function integrate(original,root) {
   replace('(3/3)', '(6/6)');
   replace('(9/9)', '(18/18)');
   code = code.split('TEACHER_PERIOD_MAXED_3').join('TEACHER_PERIOD_MAXED_6');
-  const imports=`import {project as opsProject,sourceTeacher as opsSource} from "./timetable/roster.js?v=2026.12.23-1";
-    import {createSwapButton} from "./timetable/SwapButton.js?v=2026.12.23-1";
-    import {createOpsPlus,createEmployeePasswordButton,createHomePasswordButton,createForgotPasswordButton} from "./timetable/OpsPlus.js?v=2026.12.23-1";
-    import {createGateway,clean as opsClean} from "./timetable/gateway.js?v=2026.12.23-1";
+  const imports=`import {project as opsProject,sourceTeacher as opsSource} from "./timetable/roster.js?v=2026.12.23-2";
+    import {createSwapButton} from "./timetable/SwapButton.js?v=2026.12.23-2";
+    import {createOpsPlus,createEmployeePasswordButton,createHomePasswordButton,createForgotPasswordButton} from "./timetable/OpsPlus.js?v=2026.12.23-2";
+    import {createGateway,clean as opsClean} from "./timetable/gateway.js?v=2026.12.23-2";
     const opsPlusApi={request:null,credentials:null,forgot:null,resetToken:null};
-    import {escapeText as opsEscape,escapeFields as opsEscapeFields,setupPrint as opsPrint} from "./timetable/reports.js?v=2026.12.23-1";`;
+    import {createCamp} from "./timetable/camp.js?v=2026.12.23-2";
+    import {escapeText as opsEscape,escapeFields as opsEscapeFields,setupPrint as opsPrint} from "./timetable/reports.js?v=2026.12.23-2";`;
   return (imports+'\n'+code).replace(/from\s*"\.\/([a-zA-Z0-9_./-]+\.js(?:\?[^"]*)?)"/g,
     (_,path)=>'from '+JSON.stringify(new URL(path,root).href));
 }
