@@ -89,3 +89,16 @@ test('camp activity cells and linked students in print grid', async () => {
   assert.match(grid.rows[28].cells[0].v, /🎓 طالب تجريبي/);
   assert.doesNotMatch(CAMP.general.rows[28].cells[0].v, /طالب تجريبي/);
 });
+
+test('camp dialog escapes the mobile sidebar transform (top-layer dialog)', async () => {
+  const fs = await import('node:fs');
+  const js = fs.readFileSync(new URL('../src/timetable/camp.js', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/timetable/swap.css', import.meta.url), 'utf8');
+  // A position:fixed overlay inside the transformed mobile sidebar gets
+  // squeezed/shifted on phones; the native dialog top layer does not.
+  assert.match(js, /h\('dialog'/);
+  assert.match(js, /showModal/);
+  assert.doesNotMatch(js, /position: 'fixed'/);
+  assert.match(css, /@media \(max-width:640px\)\{[^}]*\.camp-dialog\{width:100dvw/);
+  assert.match(css, /\.camp-tablewrap\{overflow-x:auto/);
+});

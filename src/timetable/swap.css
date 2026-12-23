@@ -44,3 +44,18 @@
 .op-table th,.op-table td{border:1px solid #7f7f7f3d;padding:8px 10px;text-align:right;white-space:nowrap}
 .op-table th{background:#00a59b14}
 @media print{.op-dialog{display:none!important}}
+/* Camp dialog: native <dialog> top layer, full-width sheet on phones,
+   wide table scrolls horizontally inside it (colors/order unchanged). */
+.camp-dialog{width:min(1400px,97vw);max-width:97vw;max-height:96dvh;border:none;border-radius:16px;padding:0}
+.camp-inner{padding:14px;box-sizing:border-box}
+.camp-tablewrap{overflow-x:auto;max-width:100%;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-x pan-y}
+.camp-hint{display:none;margin:0 0 8px;text-align:center;font-weight:700;color:#12343D;font-size:.85rem}
+@media (max-width:640px){
+  .camp-dialog{width:100dvw;max-width:100dvw;height:100dvh;max-height:100dvh;border-radius:0;margin:0}
+  .camp-inner{padding:10px}
+  .camp-title{flex:1 1 100%;margin-inline-end:0!important}
+  .camp-head .camp-btn{flex:1 1 28%}
+  .camp-picker{flex:1 1 100%;max-width:none!important;width:100%}
+  .camp-hint{display:block}
+}
+@media print{.camp-dialog{display:none!important}}

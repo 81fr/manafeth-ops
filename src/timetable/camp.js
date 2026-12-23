@@ -1,5 +1,5 @@
-import {CAMP} from './campData.js?v=2026.12.23-5';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-5';
+import {CAMP} from './campData.js?v=2026.12.23-6';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-6';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -354,6 +354,16 @@ export function createCamp(React, useOps, api) {
     const [studentName, setStudentName] = React.useState('');
     const [suggestions, setSuggestions] = React.useState([]);
     const [linkError, setLinkError] = React.useState('');
+    const dialog = React.useRef(null);
+    // Native <dialog> (top layer): the camp button lives in the sidebar,
+    // whose mobile transform would otherwise become the containing block
+    // for a position:fixed overlay and squeeze/shift it on phones.
+    React.useEffect(() => {
+      const el = dialog.current;
+      if (!el) return;
+      if (open && !el.open) el.showModal?.();
+      if (!open && el.open) el.close?.();
+    }, [open]);
     React.useEffect(() => {
       if (!open || !api?.request) return;
       let live = true;
@@ -450,7 +460,7 @@ export function createCamp(React, useOps, api) {
               fontWeight: 800, fontFamily: FONT, fontSize: 12}},
             '＋ إضافة طالب')));
     };
-    const table = h('div', {style: {overflowX: 'auto'}},
+    const table = h('div', {className: 'camp-tablewrap'},
       h('table', {style: {borderCollapse: 'collapse', width: '100%', minWidth: personal ? 720 : 1280}},
         h('colgroup', null, grid.widths.map((w, i) =>
           h('col', {key: i, style: {width: w * 7}}))),
@@ -461,7 +471,8 @@ export function createCamp(React, useOps, api) {
         }))));
     const btn = (label, onClick, primary) => h('button', {
       type: 'button', disabled: busy, onClick,
-      style: {minHeight: 42, padding: '8px 16px', borderRadius: 10, cursor: 'pointer',
+      className: 'camp-btn',
+      style: {minHeight: 44, padding: '8px 16px', borderRadius: 10, cursor: 'pointer',
         border: `1.5px solid ${NAVY}`, fontWeight: 800, fontFamily: FONT,
         background: primary ? NAVY : '#fff', color: primary ? YELLOW : NAVY},
     }, label);
@@ -480,26 +491,33 @@ export function createCamp(React, useOps, api) {
         h('span', null, 'مخيم تراؤف الشتوي'),
         h('span', {className: 'nav-badge',
           style: {background: NAVY, color: YELLOW, fontSize: '0.62rem'}}, 'الخميس')),
-      open && h('div', {
-        role: 'dialog', 'aria-label': 'مخيم تراؤف الشتوي',
-        style: {position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(18,52,61,0.55)',
-          overflowY: 'auto', padding: 12},
-        onClick: (e) => { if (e.target === e.currentTarget) setOpen(false); },
+      h('dialog', {
+        ref: dialog, dir: 'rtl', className: 'ts-dialog camp-dialog',
+        'aria-label': 'مخيم تراؤف الشتوي',
+        onCancel: () => setOpen(false),
+        onClick: (e) => {
+          // Backdrop click (outside the dialog box) closes it.
+          const r = e.currentTarget.getBoundingClientRect();
+          if (e.clientX < r.left || e.clientX > r.right ||
+              e.clientY < r.top || e.clientY > r.bottom) setOpen(false);
+        },
       },
-        h('div', {style: {maxWidth: 1400, margin: '0 auto', background: '#fff',
-          borderRadius: 16, padding: 14, fontFamily: FONT}},
-          h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: 8,
+        open && h('div', {className: 'camp-inner',
+          style: {background: '#fff', fontFamily: FONT}},
+          h('div', {className: 'camp-head', style: {display: 'flex', flexWrap: 'wrap', gap: 8,
             alignItems: 'center', marginBottom: 12}},
-            h('strong', {style: {fontSize: '1.15rem', color: NAVY, marginInlineEnd: 'auto'}},
+            h('strong', {className: 'camp-title',
+              style: {fontSize: '1.15rem', color: NAVY, marginInlineEnd: 'auto'}},
               '🏕️ مخيم تراؤف الشتوي — ', CAMP.date),
             btn('جدولي الخاص', () => setTab('mine'), tab === 'mine'),
             btn('الجدول العام', () => setTab('general'), tab === 'general'),
             manager && h('select', {
+              className: 'camp-picker',
               'aria-label': 'اختر موظفًا لعرض جدوله في المخيم',
               value: tab === 'person' ? pickedId : '',
               onChange: (e) => { setPickedId(e.target.value);
                 setTab(e.target.value ? 'person' : 'general'); },
-              style: {minHeight: 42, padding: '8px 12px', borderRadius: 10,
+              style: {minHeight: 44, padding: '8px 12px', borderRadius: 10, fontSize: 16,
                 border: `1.5px solid ${NAVY}`, fontWeight: 800, fontFamily: FONT,
                 background: tab === 'person' ? NAVY : '#fff',
                 color: tab === 'person' ? YELLOW : NAVY, maxWidth: 260},
@@ -521,7 +539,8 @@ export function createCamp(React, useOps, api) {
               onChange: (e) => searchStudents(e.target.value),
               onKeyDown: (e) => { if (e.key === 'Enter') addStudent(); },
               style: {minHeight: 42, padding: '8px 12px', borderRadius: 10,
-                border: `1.5px solid ${NAVY}`, fontFamily: FONT, minWidth: 220}}),
+                border: `1.5px solid ${NAVY}`, fontFamily: FONT, fontSize: 16,
+                flex: '1 1 220px', minWidth: 0}}),
             h('datalist', {id: 'camp-students'},
               suggestions.map((x) => h('option', {key: x.id, value: x.name}))),
             btn('إضافة', addStudent, true),
@@ -534,6 +553,9 @@ export function createCamp(React, useOps, api) {
             : personal && !person
               ? h('p', {style: {textAlign: 'center', padding: 28, color: NAVY, fontWeight: 700}},
                   'بحثنا بالاسم في جدول المخيم العام وفريق العمل وما لقينا فعالية مرتبطة، شوف «الجدول العام» لكل الفعاليات.')
-              : table)));
+              : h(React.Fragment, null,
+                  h('p', {className: 'camp-hint'},
+                    '↔️ مرّر الجدول يمينًا ويسارًا لعرض كل الأعمدة'),
+                  table))));
   };
 }
