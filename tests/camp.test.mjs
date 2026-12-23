@@ -147,3 +147,29 @@ test('all workbook sheets present; stage view = stage table + detail', () => {
   assert.ok(!JSON.stringify(CAMP).includes('حضور وتشجيع مسابقة الحلى'));
   assert.ok(!('wordMiddle' in CAMP));
 });
+
+import {campHeaderRows, gridPrintHtml, stageHeaderGrid, CAMP_STAGES as STAGES2} from '../src/timetable/camp.js';
+test('time/period header rows detected in every camp table; print repeats them', async () => {
+  assert.deepEqual(campHeaderRows(CAMP.general), [3, 4]);
+  assert.deepEqual(campHeaderRows(CAMP.sheets['مهام الموظفين']), [2, 3]);
+  for (const name of ['جدول الأولية', 'جدول العليا', 'جدول المتوسط', 'جدول الثانوي',
+      'تفصيل الابتدائي', 'تفصيل المتوسط', 'تفصيل الثانوي'])
+    assert.deepEqual(campHeaderRows(CAMP.sheets[name]), [2], name);
+  assert.deepEqual(campHeaderRows(personalGrid(campForEmployee('EMP-01'))), [4]);
+  assert.deepEqual(campHeaderRows(stageHeaderGrid(STAGES2[0])), []);
+  // Print: header in <thead> (repeats each page), title rows before it.
+  const html = gridPrintHtml(CAMP.general);
+  assert.match(html, /<thead>[\s\S]*الفترة الأولى[\s\S]*2:00 – 2:45[\s\S]*<\/thead>/);
+  assert.ok(html.indexOf('مسؤول الفعالية') < html.indexOf('<thead>'));
+  assert.match(gridPrintHtml(personalGrid(campForEmployee('EMP-01'))),
+    /<thead>[\s\S]*المطلوب منك[\s\S]*<\/thead>/);
+  // Screen: sticky header cells inside the scrolling viewport.
+  const fs = await import('node:fs');
+  const js = fs.readFileSync(new URL('../src/timetable/camp.js', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../src/timetable/swap.css', import.meta.url), 'utf8');
+  assert.match(js, /camp-sticky-head/);
+  assert.match(js, /position: 'sticky', top: stickyTop/);
+  assert.match(js, /maxHeight: 'calc\(100dvh - 210px\)'/);
+  assert.match(css, /\.camp-sticky-head\{position:sticky/);
+  assert.match(js, /thead\{display:table-header-group\}/);
+});

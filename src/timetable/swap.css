@@ -48,6 +48,9 @@
    scaled to fit the screen width whole; +/− and pinch zoom it. */
 .camp-page{overflow:hidden}
 .camp-viewport{overscroll-behavior:contain}
+/* Time/period header stays fixed at the top while scrolling any camp
+   table; the viewport above is the scroll container it sticks within. */
+.camp-sticky-head{position:sticky;z-index:4;background-clip:padding-box}
 @media (max-width:640px){
   .camp-page{padding:10px!important;border-radius:12px!important}
   .camp-title{flex:1 1 100%;margin-inline-end:0!important}
