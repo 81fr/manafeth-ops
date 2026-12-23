@@ -7,19 +7,19 @@ test('ops-plus access mirrors the Worker permission gates', () => {
   const operator = opsPlusAccess({id: 'EMP-31'});
   assert.equal(operator.canOpen, true);
   assert.deepEqual(operator.tabs,
-    {cover: true, overview: true, passwords: false, directory: false, reports: true});
+    {cover: true, overview: true, passwords: false, directory: false, whatsapp: false, reports: true});
 
   const admin = opsPlusAccess({id: 'EMP-01', role: 'full_admin'});
   assert.deepEqual(admin.tabs,
-    {cover: true, overview: true, passwords: true, directory: true, reports: true});
+    {cover: true, overview: true, passwords: true, directory: true, whatsapp: true, reports: true});
 
   const manager = opsPlusAccess({id: 'EMP-02', permissions: {manage_permissions: true}});
   assert.deepEqual(manager.tabs,
-    {cover: false, overview: true, passwords: true, directory: true, reports: true});
+    {cover: false, overview: true, passwords: true, directory: true, whatsapp: true, reports: true});
 
   const approver = opsPlusAccess({id: 'EMP-03', permissions: {approve_exception: true}});
   assert.deepEqual(approver.tabs,
-    {cover: true, overview: false, passwords: false, directory: false, reports: true});
+    {cover: true, overview: false, passwords: false, directory: false, whatsapp: false, reports: true});
 
   assert.equal(opsPlusAccess({id: 'EMP-04', permissions: {}}).canOpen, false);
   assert.equal(opsPlusAccess(null).canOpen, false);

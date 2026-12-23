@@ -4,7 +4,7 @@
 CREATE TABLE IF NOT EXISTS ops_auth (
  employee_id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
  salt TEXT NOT NULL, verifier TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1,
- must_change INTEGER NOT NULL DEFAULT 1, email TEXT
+ must_change INTEGER NOT NULL DEFAULT 1, email TEXT, phone TEXT
 );
 CREATE TABLE IF NOT EXISTS ops_sessions (
  digest TEXT PRIMARY KEY, employee_id TEXT NOT NULL REFERENCES ops_auth(employee_id),
@@ -38,3 +38,6 @@ CREATE TABLE IF NOT EXISTS ops_reset_tokens (
 );
 CREATE INDEX IF NOT EXISTS ops_reset_token_employee
  ON ops_reset_tokens(employee_id, expires);
+-- Employee mobile for free wa.me schedule links (manager-managed only,
+-- audit masked). Existing databases:
+--   ALTER TABLE ops_auth ADD COLUMN phone TEXT;

@@ -346,3 +346,114 @@ export function reportCsv(rows = []) {
   }
   return `\uFEFF${lines.join('\n')}\n`;
 }
+
+// ---- WhatsApp schedule links (free wa.me, manager sends manually) ----
+export const PLATFORM_URL = 'https://81fr.github.io/manafeth-ops/';
+
+/** Normalize a Saudi mobile to 9665xxxxxxxx, or null when invalid. */
+export function normalizePhone(raw) {
+  let digits = String(raw || '').replace(/\D/g, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  if (/^05\d{8}$/.test(digits)) digits = `966${digits.slice(1)}`;
+  else if (/^5\d{8}$/.test(digits)) digits = `966${digits}`;
+  return /^9665\d{8}$/.test(digits) ? digits : null;
+}
+
+export function waMeLink(phone, text) {
+  const digits = normalizePhone(phone);
+  if (!digits) return null;
+  return `https://wa.me/${digits}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
+}
+
+/**
+ * Parse pasted phone lines "اسم المستخدم أو EMP-xx, الرقم" (comma, tab,
+ * semicolon or whitespace separated). Returns {rows, invalid} where rows
+ * are matched to employees; unmatched/invalid lines count as invalid.
+ */
+export function parsePhoneRows(text, employees = []) {
+  const byKey = new Map();
+  for (const e of employees) {
+    if (e?.id) byKey.set(String(e.id).toLowerCase(), e);
+    if (e?.username) byKey.set(String(e.username).toLowerCase(), e);
+  }
+  const byId = new Map();
+  let invalid = 0;
+  for (const rawLine of String(text || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const match = /^([^\s,;\t]+)[\s,;\t]+(.+)$/.exec(line);
+    if (!match) { invalid += 1; continue; }
+    const key = match[1].trim().replace(/^"|"$/g, '').toLowerCase();
+    const phoneRaw = match[2].trim().replace(/^"|"$/g, '');
+    if (/^(username|employee|الموظف|اسم المستخدم|المعرف)$/i.test(key)) continue;
+    const employee = byKey.get(key);
+    const phone = normalizePhone(phoneRaw);
+    if (!employee || !phone) { invalid += 1; continue; }
+    byId.set(employee.id, {employeeId: employee.id, username: employee.username || key,
+      name: employee.name || employee.id, phone});
+  }
+  return {rows: [...byId.values()], invalid};
+}
+
+const DAY_ORDER = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس'];
+
+/** Weekly schedule text for one employee: teaching periods, or supervision. */
+export function scheduleWhatsappText(state, employee) {
+  const name = employee?.name || employee?.id || '';
+  const lines = [`السلام عليكم أستاذ ${name} 🌹`, 'جدولك الأسبوعي في منصة منافذ (الأحد–الخميس):', ''];
+  const commitments = (Array.isArray(state?.weeklyCommitments) ? state.weeklyCommitments : [])
+    .filter((c) => c && leadOf(c) === employee?.id);
+  if (commitments.length) {
+    const seen = new Set();
+    const byDay = new Map(DAY_ORDER.map((d) => [d, []]));
+    for (const c of commitments) {
+      const day = c.day || arabicDayName(c.exactDate);
+      if (!byDay.has(day)) continue;
+      const label = `${periodNameOf(c)}: ${c.isReserve ? 'احتياط' : (c.title || c.activityTitle || 'حصة')}` +
+        `${scopeOf(c) ? ` – ${scopeOf(c)}` : ''}${venueOf(c) ? ` – ${venueOf(c)}` : ''}`;
+      const key = `${day}|${label}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      byDay.get(day).push({rank: periodRank(periodOf(c)), label});
+    }
+    for (const day of DAY_ORDER) {
+      const items = byDay.get(day).sort((a, b) => a.rank - b.rank);
+      lines.push(`*${day}*`);
+      if (!items.length) lines.push('• لا حصص');
+      for (const item of items) lines.push(`• ${item.label}`);
+    }
+  } else {
+    const duties = Array.isArray(state?.supervisionDuties) ? state.supervisionDuties : [];
+    const mine = duties.filter((d) => d?.employeeId === employee?.id);
+    const leaderRoles = [
+      ['generalSupervisorId', null, 'المشرف العام'],
+    ];
+    const nameRoles = [
+      ['receptionLeader', 'قائد استقبال/حضور الحافلات (15:15–15:30)'],
+      ['duringPeriodsLeader', 'قائد الإشراف أثناء الفترات'],
+      ['maghribLeader', 'قائد إشراف صلاة المغرب (17:10–17:20)'],
+      ['ishaLeader', 'قائد إشراف صلاة العشاء (19:15–19:25)'],
+      ['dismissalLeader', 'قائد صرف الطلاب (19:30–19:45)'],
+    ];
+    let any = false;
+    for (const [field, , label] of leaderRoles) {
+      const rows = duties.filter((d) => d?.[field] === employee?.id);
+      if (rows.length) { lines.push(`• ${label} على ${rows.length} صفًا/نقطة إشراف`); any = true; }
+    }
+    for (const [field, label] of nameRoles) {
+      const rows = duties.filter((d) => d?.[field] && d[field] === name);
+      if (rows.length) { lines.push(`• ${label} لـ${rows.length} صفًا/نقطة`); any = true; }
+    }
+    for (const d of mine) {
+      any = true;
+      lines.push(`• إشراف صف ${d.className || ''}${d.floor ? ` (${d.floor})` : ''}` +
+        `${d.reception ? ` – الاستقبال: ${d.reception}` : ''}` +
+        `${d.maghrib ? ` – المغرب: ${d.maghrib}` : ''}` +
+        `${d.isha ? ` – العشاء: ${d.isha}` : ''}` +
+        `${d.dismissal ? ` – الصرف: ${d.dismissal}` : ''}`);
+    }
+    if (!any) lines.push('• لا حصص أو تكليفات إشراف مسجلة باسمك في المنصة حاليًا.');
+  }
+  lines.push('', `رابط المنصة: ${PLATFORM_URL}`, 'شاكرين لك تعاونك 🌹');
+  return lines.join('\n');
+}

@@ -51,6 +51,14 @@ export async function attempt(db,tag,max) {
    .bind(bucket,now+600000).first();
  return row?.hits<=max;
 }
+// Faisal's exception: Saad Awad (EMP-31) stays signed in until he logs out
+// himself (or a password reset / manager revocation deletes the session).
+// The stored expires stays login+4h so login alerts (expires-4h) and their
+// watermark keep working; authenticate() ignores expiry for EMP-31 and the
+// expired-session cleanup never deletes his row. The client is told a
+// far-future expiresAt so its stored session survives refresh too.
+export const NON_EXPIRING_EMPLOYEE='EMP-31';
+const SESSION_MS=4*3600000, LONG_SESSION_MS=10*365*24*3600000;
 export async function login(db,req,data,reply) {
  const user=String(data.username||'').trim().toLowerCase();
  if(!user||user.length>100||typeof data.password!=='string'||!data.password||data.password.length>256)return reply(blank(),401);
@@ -61,13 +69,15 @@ export async function login(db,req,data,reply) {
  const {state}=await stateRow(db);
  const actor=employee(state,row.employee_id);
  if(!actor||String(actor.username).toLowerCase()!==user)return reply(blank(),401);
- const now=Date.now(),token=randomToken(32),expiresAt=now+4*3600000;
+ const now=Date.now(),token=randomToken(32),expiresAt=now+SESSION_MS;
  await db.batch([
-  db.prepare('DELETE FROM ops_sessions WHERE expires<=?').bind(now),
+  db.prepare('DELETE FROM ops_sessions WHERE expires<=? AND employee_id<>?').bind(now,NON_EXPIRING_EMPLOYEE),
   db.prepare('DELETE FROM ops_attempts WHERE expires<=? OR bucket=?').bind(now,await sha('account:'+user+'-'+Math.floor(now/600000))),
   db.prepare('INSERT INTO ops_sessions(digest,employee_id,version,expires) VALUES(?,?,?,?)').bind(await sha(token),actor.id,row.version,expiresAt)
  ]);
- return reply({ok:true,token,employeeId:actor.id,expiresAt,mustChange:row.must_change===1});
+ return reply({ok:true,token,employeeId:actor.id,
+  expiresAt:actor.id===NON_EXPIRING_EMPLOYEE?now+LONG_SESSION_MS:expiresAt,
+  mustChange:row.must_change===1});
 }
 // Pre-login "forgot password": no email/phone on file, so this only
 // records a reset request for the manager. The reply is identical whether
@@ -201,12 +211,82 @@ export async function setEmployeeEmail(db,ctx,body,reply){
  ]);
  return reply({ok:true,employeeId,username:account.username,email:email||null});
 }
+
+// Employee mobile (manager-managed, for free wa.me schedule links only;
+// never shown to other staff, audit log keeps only the last 4 digits).
+export function normalizePhone(raw){
+ let digits=String(raw||'').replace(/\D/g,'');
+ if(digits.startsWith('00'))digits=digits.slice(2);
+ if(/^05\d{8}$/.test(digits))digits='966'+digits.slice(1);
+ else if(/^5\d{8}$/.test(digits))digits='966'+digits;
+ return /^9665\d{8}$/.test(digits)?digits:null;
+}
+export const maskPhone=phone=>phone?'****'+String(phone).slice(-4):null;
+export async function setEmployeePhone(db,ctx,body,reply){
+ const {actor,state}=ctx;
+ if(!permitted(actor,'manage_permissions'))return reply(blank(),403);
+ const employeeId=body?.employeeId;
+ if(typeof employeeId!=='string'||!/^EMP-[0-9]{2,12}$/.test(employeeId))return reply(blank(),400);
+ const target=employee(state,employeeId);
+ if(!target)return reply(blank(),400);
+ const raw=String(body?.phone||'').trim();
+ const phone=raw?normalizePhone(raw):null;
+ if(raw&&!phone)return reply({ok:false,error:'رقم الجوال غير صحيح: أدخل رقمًا سعوديًا بصيغة 05xxxxxxxx.'},400);
+ const account=await db.prepare('SELECT employee_id,username FROM ops_auth WHERE employee_id=?').bind(employeeId).first();
+ if(!account)return reply(blank(),400);
+ const log=auditEntry(actor,'employee_phone',phone?'ربط رقم جوال':'إزالة رقم جوال',
+  employeeId,target.name,
+  phone?`ربط رقم جوال (${maskPhone(phone)}) بحساب ${target.name} (${account.username}).`
+       :`إزالة رقم الجوال من حساب ${target.name} (${account.username}).`,
+  {employeeId,username:account.username,phoneMasked:maskPhone(phone)});
+ await db.batch([
+  db.prepare('UPDATE ops_auth SET phone=? WHERE employee_id=?').bind(phone,employeeId),
+  db.prepare('INSERT INTO audit_logs(id,timestamp,payload) VALUES(?,?,?)')
+   .bind(log.id,log.timestamp,JSON.stringify(log))
+ ]);
+ return reply({ok:true,employeeId,username:account.username,phone});
+}
+export async function importPhones(db,ctx,body,reply){
+ const {actor,state}=ctx;
+ if(!permitted(actor,'manage_permissions'))return reply(blank(),403);
+ const rows=body?.rows;
+ if(!Array.isArray(rows)||!rows.length||rows.length>500)return reply(blank(),400);
+ const byKey=new Map();
+ for(const e of state.employees||[]){
+  if(e?.id)byKey.set(String(e.id).toLowerCase(),e);
+  if(e?.username)byKey.set(String(e.username).toLowerCase(),e);
+ }
+ const clean=new Map();
+ for(const row of rows){
+  const key=String(row?.key??row?.employeeId??row?.username??'').trim().toLowerCase();
+  const target=byKey.get(key);
+  const phone=normalizePhone(row?.phone);
+  if(!target||!employee(state,target.id)||!phone)return reply(blank(),400);
+  clean.set(target.id,{target,phone});
+ }
+ const entries=[...clean.values()];
+ const accounts=await db.prepare('SELECT employee_id,username FROM ops_auth').all();
+ const accountIds=new Set((accounts?.results||[]).map(r=>r.employee_id));
+ if(entries.some(({target})=>!accountIds.has(target.id)))return reply(blank(),400);
+ const log=auditEntry(actor,'employee_phone_import','استيراد أرقام جوال الموظفين','ops_auth','أرقام الجوال',
+  `استيراد أرقام جوال ${entries.length} موظفًا (مقنّعة في التدقيق).`,
+  {imported:entries.length,phonesMasked:Object.fromEntries(entries.map(({target,phone})=>[target.id,maskPhone(phone)]))});
+ await db.batch([
+  ...entries.map(({target,phone})=>
+   db.prepare('UPDATE ops_auth SET phone=? WHERE employee_id=?').bind(phone,target.id)),
+  db.prepare('INSERT INTO audit_logs(id,timestamp,payload) VALUES(?,?,?)')
+   .bind(log.id,log.timestamp,JSON.stringify(log))
+ ]);
+ return reply({ok:true,imported:entries.length,
+  phones:Object.fromEntries(entries.map(({target,phone})=>[target.id,phone]))});
+}
+
 export async function authenticate(req,db) {
  const header=/^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.get('Authorization')||'');
  if(!header)return null;
  const digest=await sha(header[1]);
- const row=await db.prepare('SELECT a.employee_id, a.username, a.version, a.must_change FROM ops_sessions s JOIN ops_auth a ON a.employee_id=s.employee_id AND s.version=a.version WHERE s.digest=? AND s.expires>?')
-   .bind(digest,Date.now()).first();
+ const row=await db.prepare('SELECT a.employee_id, a.username, a.version, a.must_change FROM ops_sessions s JOIN ops_auth a ON a.employee_id=s.employee_id AND s.version=a.version WHERE s.digest=? AND (s.expires>? OR a.employee_id=?)')
+   .bind(digest,Date.now(),NON_EXPIRING_EMPLOYEE).first();
  if(!row)return null;
  const {state,version}=await stateRow(db);
  const actor=employee(state,row.employee_id);
@@ -361,7 +441,7 @@ export async function adminOverview(db,ctx,reply){
  if(!isOperator(actor)&&!permitted(actor,'manage_permissions'))return reply(blank(),403);
  const manage=permitted(actor,'manage_permissions');
  const [auth,directory,requests]=await Promise.all([
-  db.prepare('SELECT employee_id,username,must_change,email FROM ops_auth ORDER BY employee_id').all(),
+  db.prepare('SELECT employee_id,username,must_change,email,phone FROM ops_auth ORDER BY employee_id').all(),
   db.prepare('SELECT COUNT(*) AS n FROM ops_directory').first(),
   // Open forgot-password requests are manager-only; operators never see them.
   manage?(async()=>{try{return await db.prepare("SELECT employee_id,username,hits,requested_at FROM ops_reset_requests WHERE status='open' ORDER BY requested_at").all();}
@@ -372,10 +452,11 @@ export async function adminOverview(db,ctx,reply){
  const mustChange=rows.filter(r=>r.must_change===1)
   .map(r=>({employeeId:r.employee_id,username:r.username,name:nameOf(r.employee_id)}));
  const emails=manage?Object.fromEntries(rows.filter(r=>r.email).map(r=>[r.employee_id,r.email])):{};
+ const phones=manage?Object.fromEntries(rows.filter(r=>r.phone).map(r=>[r.employee_id,r.phone])):{};
  const resetRequests=(requests?.results||[]).map(r=>({employeeId:r.employee_id,
   username:r.username,name:nameOf(r.employee_id),hits:r.hits,requestedAt:r.requested_at}));
  return reply({ok:true,mustChange,changedCount:rows.length-mustChange.length,
-  totalAccounts:rows.length,directoryCount:directory?.n||0,resetRequests,emails});
+  totalAccounts:rows.length,directoryCount:directory?.n||0,resetRequests,emails,phones});
 }
 function temporaryPassword(){
  const sets=['ABCDEFGHJKLMNPQRSTUVWXYZ','abcdefghijkmnpqrstuvwxyz','23456789','!@#$%&*?'];

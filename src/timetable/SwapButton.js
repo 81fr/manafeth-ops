@@ -1,4 +1,4 @@
-import {canSwap, valid, active} from './roster.js?v=2026.12.21-4';
+import {canSwap, valid, active} from './roster.js?v=2026.12.23-1';
 
 // Factory keeps the same React instance as the host (including the current Pages release).
 export function createSwapButton(React, useOps, commit) {

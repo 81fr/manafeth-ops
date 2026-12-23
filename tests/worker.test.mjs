@@ -83,7 +83,8 @@ test('all four designated operators can swap, stale saves are refused and each s
  assert.equal(db.prepare('SELECT payload FROM ops_state').get().payload,previous);
 });
 test('password is hashed, logout and expiration are enforced, reauthentication is required for changes',async()=>{
- const {request,enroll,db}=fixture();const {token,username,password}=await enroll('EMP-31');
+ // EMP-30, not EMP-31: Saad's session is the non-expiring exception.
+ const {request,enroll,db}=fixture();const {token,username,password}=await enroll('EMP-30');
  const other=(await request('login',{username,password})).body.token;
  const newPassword=crypto.randomUUID();
  assert.equal((await request('credentials',{action:'self',currentPassword:'wrong',newPassword},token)).status,403);
@@ -342,4 +343,56 @@ test('email reset: manager links email, token mail via fake provider, single use
  assert.equal((await request('login',{username:target.username,password:'EmailedPass99'})).status,200);
  assert.equal((await request('reset-password-token',{token,newPassword:'AnotherPass99'})).status,400);
  assert.equal((await request('reset-password-token',{token:'A'.repeat(43),newPassword:'AnotherPass99'})).status,400);
+});
+
+test('phones: manager-only set/import, overview visibility, masked audit',async()=>{
+ const {request,enroll,db}=fixture();
+ mutateEmployee(db,'EMP-31',{permissions:{manage_permissions:true}});
+ const admin=await enroll('EMP-31');
+ const staff=await enroll('EMP-18');
+ await enroll('EMP-20');
+ assert.equal((await request('admin/set-phone',{employeeId:'EMP-20',phone:'0512345678'},staff.token)).status,403);
+ assert.equal((await request('admin/set-phone',{employeeId:'EMP-20',phone:'123'},admin.token)).status,400);
+ const set=await request('admin/set-phone',{employeeId:'EMP-20',phone:'0512345678'},admin.token);
+ assert.equal(set.status,200);assert.equal(set.body.phone,'966512345678');
+ const imported=await request('admin/import-phones',
+   {rows:[{key:'test-emp-18',phone:'0598765432'},{key:'EMP-20',phone:'+966551234567'}]},admin.token);
+ assert.equal(imported.status,200);assert.equal(imported.body.imported,2);
+ assert.equal((await request('admin/import-phones',
+   {rows:[{key:'nope',phone:'0512345678'}]},admin.token)).status,400);
+ const adminView=await request('admin/overview',null,admin.token);
+ assert.equal(adminView.body.phones['EMP-20'],'966551234567');
+ assert.equal(adminView.body.phones['EMP-18'],'966598765432');
+ const operator=await enroll('EMP-30');
+ assert.deepEqual((await request('admin/overview',null,operator.token)).body.phones,{});
+ const audits=db.prepare('SELECT payload FROM audit_logs').all().map(r=>r.payload).join('\n');
+ assert.ok(!audits.includes('966512345678')&&!audits.includes('966551234567'));
+ assert.ok(audits.includes('****4567'));
+ // Clearing works and passwords are untouched.
+ assert.equal((await request('admin/set-phone',{employeeId:'EMP-20',phone:''},admin.token)).body.phone,null);
+});
+
+test('EMP-31 session never expires until logout; others still expire',async()=>{
+ const {request,enroll,db}=fixture();
+ const saad=await enroll('EMP-31');
+ assert.ok(saad.token);
+ // Client is told a far-future expiry; stored expires stays login+4h so
+ // login alerts (expires-4h) keep working.
+ const relogin=await request('login',{username:saad.username,password:saad.password});
+ assert.ok(relogin.body.expiresAt>Date.now()+365*24*3600000);
+ const stored=db.prepare("SELECT MAX(expires) e FROM ops_sessions WHERE employee_id='EMP-31'").get().e;
+ assert.ok(stored<Date.now()+5*3600000);
+ // Expire his stored session: still authenticated (current session extended).
+ db.prepare("UPDATE ops_sessions SET expires=? WHERE employee_id='EMP-31'").run(Date.now()-1000);
+ assert.equal((await request('bootstrap',null,relogin.body.token)).status,200);
+ // Another employee's expired session is refused, and login cleanup does
+ // not delete EMP-31's row.
+ const other=await enroll('EMP-20');
+ db.prepare("UPDATE ops_sessions SET expires=? WHERE employee_id='EMP-20'").run(Date.now()-1000);
+ assert.equal((await request('bootstrap',null,other.token)).status,401);
+ await request('login',{username:other.username,password:other.password});
+ assert.ok(db.prepare("SELECT COUNT(*) n FROM ops_sessions WHERE employee_id='EMP-31'").get().n>=1);
+ // Logout still ends it.
+ assert.equal((await request('logout',{},relogin.body.token)).status,200);
+ assert.equal((await request('bootstrap',null,relogin.body.token)).status,401);
 });
