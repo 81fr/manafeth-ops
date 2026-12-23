@@ -1,6 +1,6 @@
-import {CAMP} from './campData.js?v=2026.12.23-16';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-16';
-import {waMeLink} from './opsPlusLogic.js?v=2026.12.23-16';
+import {CAMP} from './campData.js?v=2026.12.23-17';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-17';
+import {waMeLink} from './opsPlusLogic.js?v=2026.12.23-17';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -706,12 +706,19 @@ export function stageManagerFor(person, general = CAMP.general) {
     isSelf: !!own};
 }
 // Diff fetched sheet values vs currently displayed cells (placed row:col).
+// Faisal retimed the camp in-platform 2026-12-23 (3:15–8:30) while the
+// Excel file still holds the old times, so sync must never revert time
+// cells, period labels, or the timed subtitle.
+const isTimeCell = (v) => /^\d{1,2}:\d{2}\s*–\s*\d{1,2}:\d{2}\s*م?$/.test(String(v ?? '').trim()) ||
+  CAMP.periods.includes(String(v ?? '').trim()) ||
+  /\d{1,2}:\d{2}.*إلى.*\d{1,2}:\d{2}/.test(String(v ?? ''));
 export function sheetDiff(currentGrid, fetched = {}) {
   const out = [];
   for (const c of placedCells(currentGrid)) {
     const key = c.row + ':' + c.col;
     const next = fetched[key];
     if (next === undefined) continue;
+    if (isTimeCell(c.v) || isTimeCell(next)) continue;
     if (String(next).trim() !== String(c.v ?? '').trim())
       out.push({key, from: String(c.v ?? ''), to: String(next)});
   }
