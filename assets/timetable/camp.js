@@ -1,5 +1,5 @@
-import {CAMP} from './campData.js?v=2026.12.23-8';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-8';
+import {CAMP} from './campData.js?v=2026.12.23-9';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-9';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -169,6 +169,41 @@ export function personalRows(person) {
   return [...base, ...linkedRows(person.name, base)];
 }
 
+// Faisal 2026-12-23: a supervisor's reference is his stage manager
+// (مسؤول المرحلة), not the event manager. Stage managers are read from
+// the general sheet itself (col 3): elementary rows 5-10, middle 11-13,
+// secondary 14-17. Unknown stage keeps مسؤول الفعالية.
+export function stageManagers() {
+  const cells = placedCells(CAMP.general);
+  const at = (row, col) => cells.find((c) => c.row === row && c.col === col)?.v || '';
+  return [
+    {label: 'الابتدائي', rows: [5, 10], name: at(5, 3)},
+    {label: 'المتوسط', rows: [11, 13], name: at(11, 3)},
+    {label: 'الثانوي', rows: [14, 17], name: at(14, 3)},
+  ].filter((x) => x.name);
+}
+export function referenceLine(person) {
+  if (!person) return '';
+  if (/^مسؤول المرحلة:/.test(person.stage || ''))
+    return 'مرجعيتك: ' + person.stage;
+  const stages = stageManagers();
+  const keys = nameKeys(person.name);
+  const own = stages.find((x) => mentionsName(x.name, keys));
+  if (own) return `أنت مسؤول المرحلة (${own.label}) — مرجعية مشرفي ${own.label}`;
+  const cells = placedCells(CAMP.general);
+  const mine = stages.filter((stage) =>
+    cells.some((c) => c.row >= stage.rows[0] && c.row <= stage.rows[1] &&
+      c.col >= 2 && mentionsName(c.v, keys)) ||
+    normName(person.main).includes(normName(stage.label)));
+  if (mine.length === 1)
+    return `مرجعيتك: مسؤول المرحلة (${mine[0].label}): ${mine[0].name}`;
+  if (mine.length > 1)
+    return 'مرجعيتك: مسؤولو المراحل (' +
+      mine.map((x) => x.label).join('، ') + '): ' +
+      mine.map((x) => x.name).join('، ');
+  return person.stage || '';
+}
+
 export function personalGrid(person) {
   const bus = (person?.tasks?.at(-1)?.text || '').match(/رقم\s*\d+/)?.[0];
   const head = [
@@ -176,7 +211,7 @@ export function personalGrid(person) {
     [{v: person?.name || '', bg: YELLOW, fg: NAVY, b: true, s: 22, span: [1, 5]}],
     [{v: `${person?.main || ''}${bus ? '   |   مسؤول الحافلة ' + bus : ''}   |   ${CAMP.date}`,
       bg: CREAM, fg: NAVY, b: true, s: 14, span: [1, 5]}],
-    [{v: person?.stage || '', bg: SKY, fg: NAVY, b: true, s: 13, span: [1, 5]}],
+    [{v: referenceLine(person), bg: SKY, fg: NAVY, b: true, s: 13, span: [1, 5]}],
     ['من', 'إلى', 'المهمة', 'المكان', 'المطلوب منك'].map((v) =>
       ({v, bg: NAVY, fg: '#FFFFFF', b: true, s: 14})),
   ];
