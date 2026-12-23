@@ -1,0 +1,235 @@
+import {CAMP} from './campData.js?v=2026.12.23-2';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-2';
+
+// «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
+// sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
+// Opens on «جدولي الخاص» for the signed-in employee; «الجدول العام» optional.
+// Print + PDF/share for both, same order/colors as the sheet.
+export function campForEmployee(employeeId) {
+  return CAMP.staff.find((s) => s.emp && s.emp === employeeId) || null;
+}
+
+const NAVY = '#12343D', YELLOW = '#FDF384', CREAM = '#F7F5E9', SKY = '#CBE8F8',
+  BLUE = '#59B6E7', SAND = '#EAE7D6', FONT = "'IBM Plex Sans Arabic','Tajawal',sans-serif";
+const esc = (t) => String(t ?? '').replace(/[&<>"']/g,
+  (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+// Personal rows in مبارك-page shape: من | إلى | المهمة | المكان | المطلوب منك
+export function personalRows(person) {
+  if (!person) return [];
+  if (person.emp === 'EMP-01') {
+    return CAMP.mubarak.rows.slice(5, 15).map((r) =>
+      r.cells.map((c) => String(c.v ?? '')));
+  }
+  return person.tasks.filter((t) => t.text).map((t) => {
+    const [from = '', to = ''] = String(t.time || '').split('–').map((x) => x.trim());
+    const text = String(t.text);
+    const place = (text.match(/\(([^)]+)\)/) || [])[1] || '';
+    const task = text.split('\n')[0].replace(/\s*\([^)]+\)\s*$/, '').trim();
+    return [from, to, task || t.period, place, text.replace(/\n/g, ' — ')];
+  });
+}
+
+export function personalGrid(person) {
+  const bus = (person?.tasks?.at(-1)?.text || '').match(/رقم\s*\d+/)?.[0];
+  const head = [
+    [{v: 'مهامي في المخيم', bg: NAVY, fg: YELLOW, b: true, s: 32, span: [1, 5]}],
+    [{v: person?.name || '', bg: YELLOW, fg: NAVY, b: true, s: 22, span: [1, 5]}],
+    [{v: `${person?.main || ''}${bus ? '   |   مسؤول الحافلة ' + bus : ''}   |   ${CAMP.date}`,
+      bg: CREAM, fg: NAVY, b: true, s: 14, span: [1, 5]}],
+    [{v: person?.stage || '', bg: SKY, fg: NAVY, b: true, s: 13, span: [1, 5]}],
+    ['من', 'إلى', 'المهمة', 'المكان', 'المطلوب منك'].map((v) =>
+      ({v, bg: NAVY, fg: '#FFFFFF', b: true, s: 14})),
+  ];
+  const body = personalRows(person).map((r) => r.map((v, i) => ({
+    v, bg: i < 2 ? SAND : (i === 4 ? '#FFFFFF' : SKY), fg: NAVY,
+    b: i < 4, s: i === 4 ? 12 : 14,
+  })));
+  const foot = [
+    [{v: 'نادي تراؤف للبنين', bg: NAVY, fg: '#FFFFFF', b: true, s: 11, span: [1, 5]}],
+  ];
+  return {widths: [13, 13, 31, 25, 58],
+    rows: [...head, ...body, ...foot].map((cells) => ({cells}))};
+}
+
+function gridHtml(grid, title) {
+  const cols = grid.widths.map((w) => `<col style="width:${w * 7}px">`).join('');
+  const rows = grid.rows.map((r) => '<tr>' + r.cells.map((c) => {
+    const span = c.span ? ` rowspan="${c.span[0]}" colspan="${c.span[1]}"` : '';
+    const style = `background:${c.bg || '#fff'};color:${c.fg || NAVY};` +
+      `font-weight:${c.b ? 800 : 400};font-size:${Math.max(11, (c.s || 12))}px;` +
+      'border:1px solid #b9c6cb;padding:6px;text-align:center;vertical-align:middle;white-space:pre-line';
+    return `<td${span} style="${style}">${esc(c.v ?? '')}</td>`;
+  }).join('') + '</tr>').join('');
+  return `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">` +
+    `<title>${esc(title)}</title><style>@page{size:A3 landscape;margin:8mm}` +
+    `body{font-family:${FONT};margin:0}table{border-collapse:collapse;width:100%}` +
+    `</style></head><body><table><colgroup>${cols}</colgroup>${rows}</table></body></html>`;
+}
+
+function printGrid(grid, title) {
+  const win = window.open('', '_blank');
+  if (!win) { alert('اسمح بالنوافذ المنبثقة للطباعة.'); return; }
+  win.opener = null;
+  win.document.write(gridHtml(grid, title));
+  win.document.close();
+  setTimeout(() => { win.focus(); win.print(); }, 350);
+}
+
+// Canvas render of the same grid (colors/order) for PDF + share.
+function gridCanvas(grid) {
+  const scale = 7, W = Math.round(grid.widths.reduce((a, b) => a + b, 0) * scale);
+  const measure = document.createElement('canvas').getContext('2d');
+  const wrap = (text, maxW, font) => {
+    measure.font = font;
+    const lines = [];
+    for (const part of String(text ?? '').split('\n')) {
+      let line = '';
+      for (const word of part.split(/\s+/).filter(Boolean)) {
+        if (measure.measureText(line + ' ' + word).width <= maxW || !line)
+          line = line ? line + ' ' + word : word;
+        else { lines.push(line); line = word; }
+      }
+      lines.push(line);
+    }
+    return lines;
+  };
+  // Expand merges into a placement map (RTL: col 0 rightmost).
+  const placed = [];
+  const occupied = new Set();
+  grid.rows.forEach((r, ri) => {
+    let col = 0;
+    for (const c of r.cells) {
+      while (occupied.has(ri + ':' + col)) col++;
+      const [rs, cs] = c.span || [1, 1];
+      placed.push({c, ri, col, rs, cs});
+      for (let i = 0; i < rs; i++) for (let j = 0; j < cs; j++)
+        occupied.add((ri + i) + ':' + (col + j));
+      col += cs;
+    }
+  });
+  const colX = []; let acc = 0;
+  for (const w of grid.widths) { colX.push(acc); acc += w * scale; }
+  const rowH = grid.rows.map((r) => Math.max(30, (r.h || 30) * 1.35));
+  for (const p of placed) {
+    const w = grid.widths.slice(p.col, p.col + p.cs).reduce((a, b) => a + b, 0) * scale;
+    const font = `${p.c.b ? 800 : 400} ${(p.c.s || 12) * 1.35}px ${FONT}`;
+    p.lines = wrap(p.c.v, w - 14, font); p.font = font;
+    const need = p.lines.length * (p.c.s || 12) * 1.7 + 14;
+    if (p.rs === 1) rowH[p.ri] = Math.max(rowH[p.ri], need);
+  }
+  const H = Math.ceil(rowH.reduce((a, b) => a + b, 0));
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center'; ctx.direction = 'rtl';
+  const rowY = []; acc = 0;
+  for (const h of rowH) { rowY.push(acc); acc += h; }
+  for (const p of placed) {
+    const w = grid.widths.slice(p.col, p.col + p.cs).reduce((a, b) => a + b, 0) * scale;
+    const x = W - colX[p.col] - w, y = rowY[p.ri];
+    const h = rowH.slice(p.ri, p.ri + p.rs).reduce((a, b) => a + b, 0);
+    ctx.fillStyle = p.c.bg || '#ffffff'; ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = '#b9c6cb'; ctx.lineWidth = 1; ctx.strokeRect(x, y, w, h);
+    ctx.fillStyle = p.c.fg || NAVY; ctx.font = p.font;
+    const lh = (p.c.s || 12) * 1.7;
+    const startY = y + h / 2 - (p.lines.length - 1) * lh / 2 + (p.c.s || 12) * 0.45;
+    p.lines.forEach((line, i) => ctx.fillText(line, x + w / 2, startY + i * lh, w - 10));
+  }
+  return canvas;
+}
+
+async function pdfBlob(grid) {
+  const canvas = gridCanvas(grid);
+  const jpeg = new Uint8Array(await (await new Promise((res) =>
+    canvas.toBlob(res, 'image/jpeg', 0.92))).arrayBuffer());
+  return new Blob([pdfFromJpeg(jpeg, canvas.width, canvas.height)],
+    {type: 'application/pdf'});
+}
+
+async function deliverPdf(grid, filename, share) {
+  const blob = await pdfBlob(grid);
+  const file = new File([blob], filename, {type: 'application/pdf'});
+  if (share && navigator.canShare?.({files: [file]})) {
+    try { await navigator.share({files: [file], title: filename}); return; }
+    catch (err) { if (err?.name === 'AbortError') return; }
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+export function createCamp(React, useOps) {
+  const h = React.createElement;
+  return function CampNavButton() {
+    const {currentUser} = useOps();
+    const [open, setOpen] = React.useState(false);
+    const [tab, setTab] = React.useState('mine');
+    const [busy, setBusy] = React.useState(false);
+    const person = campForEmployee(currentUser?.employeeId);
+    const grid = tab === 'mine' && person ? personalGrid(person) : CAMP.general;
+    const title = tab === 'mine'
+      ? `مهامي في المخيم — ${person?.name || ''}` : 'جدول فعاليات مخيم تراؤف الشتوي';
+    const file = (tab === 'mine' ? 'مهامي-في-المخيم' : 'جدول-مخيم-تراؤف-الشتوي') + '.pdf';
+
+    const cell = (c, i) => h('td', {
+      key: i, rowSpan: c.span?.[0], colSpan: c.span?.[1],
+      style: {background: c.bg || '#fff', color: c.fg || NAVY,
+        fontWeight: c.b ? 800 : 400, fontSize: Math.max(11, c.s || 12),
+        border: '1px solid #b9c6cb', padding: 6, textAlign: 'center',
+        verticalAlign: 'middle', whiteSpace: 'pre-line', fontFamily: FONT},
+    }, String(c.v ?? ''));
+    const table = h('div', {style: {overflowX: 'auto'}},
+      h('table', {style: {borderCollapse: 'collapse', width: '100%', minWidth: tab === 'mine' ? 720 : 1280}},
+        h('colgroup', null, grid.widths.map((w, i) =>
+          h('col', {key: i, style: {width: w * 7}}))),
+        h('tbody', null, grid.rows.map((r, ri) =>
+          h('tr', {key: ri}, r.cells.map(cell))))));
+    const btn = (label, onClick, primary) => h('button', {
+      type: 'button', disabled: busy, onClick,
+      style: {minHeight: 42, padding: '8px 16px', borderRadius: 10, cursor: 'pointer',
+        border: `1.5px solid ${NAVY}`, fontWeight: 800, fontFamily: FONT,
+        background: primary ? NAVY : '#fff', color: primary ? YELLOW : NAVY},
+    }, label);
+    const act = (fn) => async () => {
+      setBusy(true);
+      try { await fn(); } finally { setBusy(false); }
+    };
+
+    return h(React.Fragment, null,
+      h('button', {
+        type: 'button', className: 'nav-item',
+        style: {border: `1.5px solid ${BLUE}`, background: 'rgba(89,182,231,0.14)', fontWeight: 800},
+        onClick: () => { setTab('mine'); setOpen(true); },
+      },
+        h('span', {className: 'nav-icon-box'}, '🏕️'),
+        h('span', null, 'مخيم تراؤف الشتوي'),
+        h('span', {className: 'nav-badge',
+          style: {background: NAVY, color: YELLOW, fontSize: '0.62rem'}}, 'الخميس')),
+      open && h('div', {
+        role: 'dialog', 'aria-label': 'مخيم تراؤف الشتوي',
+        style: {position: 'fixed', inset: 0, zIndex: 9999, background: 'rgba(18,52,61,0.55)',
+          overflowY: 'auto', padding: 12},
+        onClick: (e) => { if (e.target === e.currentTarget) setOpen(false); },
+      },
+        h('div', {style: {maxWidth: 1400, margin: '0 auto', background: '#fff',
+          borderRadius: 16, padding: 14, fontFamily: FONT}},
+          h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: 8,
+            alignItems: 'center', marginBottom: 12}},
+            h('strong', {style: {fontSize: '1.15rem', color: NAVY, marginInlineEnd: 'auto'}},
+              '🏕️ مخيم تراؤف الشتوي — ', CAMP.date),
+            btn('جدولي الخاص', () => setTab('mine'), tab === 'mine'),
+            btn('الجدول العام', () => setTab('general'), tab === 'general'),
+            btn('🖨️ طباعة', () => printGrid(grid, title)),
+            btn('📄 PDF', act(() => deliverPdf(grid, file, false))),
+            btn('📤 مشاركة PDF', act(() => deliverPdf(grid, file, true))),
+            btn('إغلاق', () => setOpen(false))),
+          tab === 'mine' && !person
+            ? h('p', {style: {textAlign: 'center', padding: 28, color: NAVY, fontWeight: 700}},
+                'ما لك مهمة مسجلة في جدول المخيم، شوف «الجدول العام» لكل الفعاليات.')
+            : table)));
+  };
+}
