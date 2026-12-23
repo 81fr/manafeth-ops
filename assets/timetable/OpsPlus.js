@@ -1,8 +1,9 @@
-import {OPERATORS, active} from './roster.js?v=2026.12.21-4';
+import {OPERATORS, active} from './roster.js?v=2026.12.23-1';
 import {
   planCover, coverMessage, whatsappText, whatsappLink,
   weeklyReport, reportCsv, arabicDateLabel, periodNameOf,
-} from './opsPlusLogic.js?v=2026.12.21-4';
+  normalizePhone, waMeLink, parsePhoneRows, scheduleWhatsappText,
+} from './opsPlusLogic.js?v=2026.12.23-1';
 
 // Daily-operations dialog (absence cover, follow-up board, password reset,
 // student directory import, weekly reports). Same factory pattern as
@@ -30,6 +31,7 @@ export function opsPlusAccess(actor) {
       overview: operator || manage,
       passwords: manage,
       directory: manage,
+      whatsapp: manage,
       reports: operator || admin || manage || approve,
     },
   };
@@ -40,6 +42,7 @@ const TAB_LABELS = [
   ['overview', 'لوحة المتابعة'],
   ['passwords', 'كلمات المرور'],
   ['directory', 'دليل الطلاب'],
+  ['whatsapp', 'واتساب الجداول'],
   ['reports', 'تقارير أسبوعية'],
 ];
 
@@ -120,6 +123,8 @@ export function createOpsPlus(React, useOps, api) {
     const [overviewBusy, setOverviewBusy] = React.useState(false);
     const [dirText, setDirText] = React.useState('');
     const [dirResult, setDirResult] = React.useState('');
+    const [phoneText, setPhoneText] = React.useState('');
+    const [phoneResult, setPhoneResult] = React.useState('');
     // Passwords tab
     const [resetId, setResetId] = React.useState('');
     const [confirmingReset, setConfirmingReset] = React.useState(false);
@@ -154,8 +159,8 @@ export function createOpsPlus(React, useOps, api) {
     }
 
     React.useEffect(() => {
-      if (open && (tab === 'overview' || tab === 'directory') && !overview && !overviewBusy &&
-          (access.tabs.overview || access.tabs.directory)) void loadOverview();
+      if (open && (tab === 'overview' || tab === 'directory' || tab === 'whatsapp') && !overview && !overviewBusy &&
+          (access.tabs.overview || access.tabs.directory || access.tabs.whatsapp)) void loadOverview();
       // loadOverview is stable enough for this dialog; overview guards re-entry.
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, tab]);
@@ -471,6 +476,70 @@ export function createOpsPlus(React, useOps, api) {
         dirResult && h('p', {className: 'ts-ok', role: 'status'}, dirResult));
     }
 
+
+    // ---- WhatsApp schedules tab (free wa.me links, sent manually) -------
+    const parsedPhones = parsePhoneRows(phoneText, activeEmployees);
+    async function importPhones() {
+      if (!parsedPhones.rows.length || busy) return;
+      if (!api?.request) { fail('خدمة الحسابات الآمنة غير متاحة حاليًا.'); return; }
+      setBusy(true); setError(''); setNotice(''); setPhoneResult('');
+      try {
+        const result = await api.request('/api/admin/import-phones', {
+          method: 'POST',
+          body: JSON.stringify({rows: parsedPhones.rows.map((r) =>
+            ({key: r.employeeId, phone: r.phone}))}),
+        });
+        if (!result?.ok) throw new Error(result?.error || 'تعذّر استيراد الأرقام.');
+        setOverview((prev) => prev && {...prev,
+          phones: {...(prev.phones || {}), ...(result.phones || {})}});
+        setPhoneResult(`تم حفظ أرقام ${result.imported} موظفًا.`);
+        flash('اكتمل استيراد أرقام الجوال.');
+      } catch (err) { fail(err.message || 'تعذّر استيراد الأرقام.'); }
+      finally { setBusy(false); }
+    }
+    function whatsappTab() {
+      const phones = overview?.phones || {};
+      const withPhone = activeEmployees.filter((e) => normalizePhone(phones[e.id]));
+      const withoutPhone = activeEmployees.filter((e) => !normalizePhone(phones[e.id]));
+      return h('div', {className: 'op-section'},
+        h('p', null, 'روابط واتساب مجانية: كل رابط يفتح محادثة الموظف ورسالة جدوله جاهزة، وتضغط إرسال بنفسك. لا إرسال تلقائي. الأرقام لا تظهر إلا للمدير/مدير الصلاحيات.'),
+        h('label', {className: 'ts-label'},
+          'استيراد أرقام جماعي — سطر لكل موظف: اسم المستخدم أو EMP، الرقم',
+          h('textarea', {className: 'form-input op-textarea', rows: 6, value: phoneText, disabled: busy,
+            dir: 'ltr', placeholder: 'emp03, 05xxxxxxxx\nfaisal, 05xxxxxxxx',
+            onChange: (e) => { setPhoneText(e.target.value); setPhoneResult(''); }})),
+        phoneText.trim() && h('p', null,
+          `معاينة: ${parsedPhones.rows.length} رقمًا صالحًا` +
+          (parsedPhones.invalid ? `، وتخطّي ${parsedPhones.invalid} سطرًا غير صالح/غير معروف` : '') + '.',
+          parsedPhones.rows.length > 0 && h('span', null,
+            ' ' + parsedPhones.rows.map((r) => r.name).join('، ') + '.')),
+        h('div', {className: 'ts-actions'},
+          h('button', {type: 'button', className: 'btn btn-primary',
+            disabled: busy || !parsedPhones.rows.length,
+            onClick: () => void importPhones()},
+            busy ? 'جارٍ الحفظ…' : 'حفظ الأرقام'),
+          h('button', {type: 'button', className: 'btn btn-secondary', disabled: overviewBusy,
+            onClick: () => void loadOverview()}, 'تحديث القائمة')),
+        phoneResult && h('p', {className: 'ts-ok', role: 'status'}, phoneResult),
+        overviewBusy && !overview && h('p', null, 'جارٍ جلب الأرقام المسجلة…'),
+        h('section', {className: 'ts-preview'},
+          h('strong', null, `إرسال جداول الجميع (${withPhone.length} لهم أرقام)`),
+          withPhone.length
+            ? h('ul', {className: 'op-list'}, withPhone.map((e) =>
+                h('li', {key: e.id}, `${e.name || e.id} `,
+                  h('a', {className: 'btn btn-sm btn-secondary op-wa',
+                    href: waMeLink(phones[e.id], scheduleWhatsappText(state, e)),
+                    target: '_blank', rel: 'noreferrer'},
+                    'إرسال الجدول واتساب'))))
+            : h('p', null, 'لا أرقام مسجلة بعد. الصق الأرقام أعلاه أو أضف رقم كل موظف من صفحة الموظفين (زر «كلمة السر»).')),
+        h('section', {className: 'ts-preview'},
+          h('strong', null, `ينقصهم رقم (${withoutPhone.length})`),
+          withoutPhone.length
+            ? h('p', null, withoutPhone.map((e) =>
+                `${e.name || e.id}${e.username ? ` (@${e.username})` : ''}`).join('، ') + '.')
+            : h('p', {className: 'ts-ok'}, 'كل الموظفين لهم أرقام مسجلة.')));
+    }
+
     // ---- Reports tab -----------------------------------------------------
     function reportRows() {
       try { return {rows: weeklyReport(state, {from, to})}; }
@@ -525,7 +594,7 @@ export function createOpsPlus(React, useOps, api) {
 
     const tabContent = {
       cover: coverTab, overview: overviewTab, passwords: passwordsTab,
-      directory: directoryTab, reports: reportsTab,
+      directory: directoryTab, whatsapp: whatsappTab, reports: reportsTab,
     }[currentTab];
 
     return h(React.Fragment, null,
@@ -552,6 +621,16 @@ export function createOpsPlus(React, useOps, api) {
   };
 }
 
+let overviewPromise = null;
+function overviewCache(api) {
+  if (!overviewPromise) {
+    overviewPromise = api.request('/api/admin/overview')
+      .catch((err) => { overviewPromise = null; throw err; });
+  }
+  return overviewPromise;
+}
+function clearOverviewCache() { overviewPromise = null; }
+
 // Per-employee password button for the employees page: managers
 // (full_admin / manage_permissions, re-checked server-side) reset any
 // employee to a generated or manager-set temporary password shown once;
@@ -573,10 +652,26 @@ export function createEmployeePasswordButton(React, useOps, api) {
     const [temporary, setTemporary] = React.useState(null);
     const [email, setEmail] = React.useState('');
     const [emailLoaded, setEmailLoaded] = React.useState(false);
+    const [phone, setPhone] = React.useState('');
+    const [savedPhone, setSavedPhone] = React.useState('');
     const employees = Array.isArray(state?.employees) ? state.employees : [];
     const actor = employees.find((e) => e.id === currentUser?.employeeId) || currentUser;
     const manage = opsPlusAccess(actor).manage;
     const self = employee?.id && employee.id === currentUser?.employeeId;
+    React.useEffect(() => {
+      if (!manage || !employee?.id || !api?.request) return;
+      let alive = true;
+      overviewCache(api).then((result) => {
+        if (alive && result?.ok) {
+          setPhone(result.phones?.[employee.id] || '');
+          setSavedPhone(result.phones?.[employee.id] || '');
+          setEmail(result.emails?.[employee.id] || '');
+          setEmailLoaded(true);
+        }
+      }).catch(() => {});
+      return () => { alive = false; };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [employee?.id, manage]);
     if (!employee?.id || (!manage && !self)) return null;
 
     function open() {
@@ -586,7 +681,7 @@ export function createEmployeePasswordButton(React, useOps, api) {
       dialog.current?.showModal?.();
       if (manage && !emailLoaded && api?.request) {
         api.request('/api/admin/overview').then((result) => {
-          if (result?.ok) { setEmail(result.emails?.[employee.id] || ''); setEmailLoaded(true); }
+          if (result?.ok) { setEmail(result.emails?.[employee.id] || ''); setPhone(result.phones?.[employee.id] || ''); setSavedPhone(result.phones?.[employee.id] || ''); setEmailLoaded(true); }
         }).catch(() => {});
       }
     }
@@ -608,6 +703,27 @@ export function createEmployeePasswordButton(React, useOps, api) {
           ? 'تم ربط البريد الإلكتروني بالحساب. سيصله رابط إعادة التعيين عند طلب «نسيت كلمة السر؟».'
           : 'تمت إزالة البريد الإلكتروني من الحساب.');
       } catch (err) { setError(err.message || 'تعذّر حفظ البريد الإلكتروني.'); }
+      finally { setBusy(false); }
+    }
+    async function savePhone() {
+      if (busy) return;
+      setError(''); setNotice('');
+      const value = phone.trim();
+      if (value && !normalizePhone(value)) {
+        setError('رقم الجوال غير صحيح: أدخل رقمًا سعوديًا بصيغة 05xxxxxxxx.'); return;
+      }
+      setBusy(true);
+      try {
+        const result = await api.request('/api/admin/set-phone', {
+          method: 'POST', body: JSON.stringify({employeeId: employee.id, phone: value}),
+        });
+        if (!result?.ok) throw new Error(result?.error || 'تعذّر حفظ رقم الجوال.');
+        setPhone(result.phone || ''); setSavedPhone(result.phone || '');
+        clearOverviewCache();
+        setNotice(result.phone
+          ? 'تم حفظ رقم الجوال. صار زر «إرسال الجدول واتساب» ظاهرًا بجانب الموظف.'
+          : 'تمت إزالة رقم الجوال.');
+      } catch (err) { setError(err.message || 'تعذّر حفظ رقم الجوال.'); }
       finally { setBusy(false); }
     }
     function close() { if (!busy) { setTemporary(null); dialog.current?.close?.(); } }
@@ -653,6 +769,12 @@ export function createEmployeePasswordButton(React, useOps, api) {
     }
 
     return h(React.Fragment, null,
+      manage && normalizePhone(savedPhone) && h('a', {
+        className: 'btn btn-sm btn-secondary op-wa',
+        href: waMeLink(savedPhone, scheduleWhatsappText(state, employee)),
+        target: '_blank', rel: 'noreferrer',
+        title: 'يفتح واتساب الموظف ورسالة جدوله جاهزة'},
+        'إرسال الجدول واتساب'),
       h('button', {type: 'button', className: 'btn btn-sm btn-secondary', onClick: open,
         title: manage ? 'إعادة تعيين كلمة سر الموظف' : 'تغيير كلمة السر'},
         h('span', null, manage ? 'كلمة السر' : 'تغيير كلمة السر')),
@@ -685,7 +807,18 @@ export function createEmployeePasswordButton(React, useOps, api) {
                 onChange: (e) => setEmail(e.target.value)})),
             h('div', {className: 'ts-actions'},
               h('button', {type: 'button', className: 'btn btn-secondary', disabled: busy,
-                onClick: () => void saveEmail()}, 'حفظ البريد الإلكتروني'))),
+                onClick: () => void saveEmail()}, 'حفظ البريد الإلكتروني')),
+            h('label', {className: 'ts-label'}, 'رقم الجوال (لإرسال الجدول واتساب)',
+              h('input', {type: 'tel', className: 'form-input', dir: 'ltr', value: phone,
+                autoComplete: 'off', placeholder: '05xxxxxxxx',
+                onChange: (e) => setPhone(e.target.value)})),
+            h('div', {className: 'ts-actions'},
+              h('button', {type: 'button', className: 'btn btn-secondary', disabled: busy,
+                onClick: () => void savePhone()}, 'حفظ رقم الجوال'),
+              normalizePhone(savedPhone) && h('a', {
+                className: 'btn btn-secondary op-wa',
+                href: waMeLink(savedPhone, scheduleWhatsappText(state, employee)),
+                target: '_blank', rel: 'noreferrer'}, 'إرسال الجدول واتساب'))),
           mode === 'self' && h('div', {className: 'op-section'},
             h('label', {className: 'ts-label'}, 'كلمة المرور الحالية',
               h('input', {type: 'password', className: 'form-input', value: current,
