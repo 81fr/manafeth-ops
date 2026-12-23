@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {CAMP} from '../src/timetable/campData.js';
-import {campForEmployee, personalRows, personalGrid} from '../src/timetable/camp.js';
+import {campForEmployee, campPersonFor, linkedRows, personalRows,
+  personalGrid} from '../src/timetable/camp.js';
 
 test('camp data: general sheet and 34 staff, one unmatched name', () => {
   assert.equal(CAMP.general.rows.length, 48);
@@ -24,4 +25,42 @@ test('personal schedule filters to the signed-in employee only', () => {
   assert.ok(personalRows(faisal).every((r) => !r.join(' ').includes('مبارك')));
   assert.equal(campForEmployee('EMP-26'), null);
   assert.equal(personalGrid(faisal).widths.length, 5);
+});
+
+test('sparse personal schedule is filled with name-linked general activities', () => {
+  // نظام staff had a single personal row; the general sheet ties them to
+  // «النظام — ثابتون طوال الفعالية» and فريق العمل.
+  for (const id of ['EMP-15', 'EMP-21', 'EMP-34', 'EMP-35']) {
+    const rows = personalRows(campForEmployee(id));
+    assert.equal(rows.length, 3, id);
+    assert.match(rows[1][2], /النظام/);
+    assert.equal(rows[2][2], 'فريق العمل');
+  }
+  const fahad = personalRows(campForEmployee('EMP-30'));
+  assert.equal(fahad.length, 2);
+  assert.equal(fahad[1][2], 'مسؤول الفعالية');
+});
+
+test('no camp tasks: name-linked activities stand in, absent names stay empty', () => {
+  const awad = campPersonFor(null, 'محمد عواد رمضان البذالي');
+  assert.ok(awad);
+  const rows = personalRows(awad);
+  assert.match(rows[0][2], /النظام/);
+  assert.equal(rows[0][3], 'من المدخل إلى خيمة الضيافة');
+  // The four employees with no mention anywhere in the sheet get no rows,
+  // and a shared family name alone never matches somebody else's activity.
+  for (const [id, name] of [['EMP-37', 'عبد الرزاق محمد العنزي'],
+      ['EMP-16', 'ريان عيد العنزي'], ['EMP-26', 'عبدالله حباس العنزي'],
+      ['EMP-36', 'عبدالعزيز عايض العنزي']]) {
+    assert.equal(campPersonFor(id, name), null, id);
+    assert.deepEqual(linkedRows(name), [], id);
+  }
+});
+
+test('full personal schedules are not duplicated by linked activities', () => {
+  const faisal = personalRows(campForEmployee('EMP-38'));
+  assert.equal(faisal.length, 9);
+  const youssef = personalRows(campForEmployee('EMP-22'));
+  assert.equal(youssef.length, 9);
+  assert.equal(new Set(youssef.map((r) => r.join('|'))).size, 9);
 });

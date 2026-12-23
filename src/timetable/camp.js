@@ -1,5 +1,5 @@
-import {CAMP} from './campData.js?v=2026.12.23-2';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-2';
+import {CAMP} from './campData.js?v=2026.12.23-3';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-3';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -14,20 +14,147 @@ const NAVY = '#12343D', YELLOW = '#FDF384', CREAM = '#F7F5E9', SKY = '#CBE8F8',
 const esc = (t) => String(t ?? '').replace(/[&<>"']/g,
   (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 
+// --- Name-linked activities from the general sheet -------------------------
+// Faisal: whoever has nothing (or little) in «جدولي الخاص» should still see
+// the activities tied to his name in the general schedule / staff tasks /
+// فريق العمل. Match on the full name or a distinctive first+second pair,
+// never on a shared family name alone.
+const normName = (t) => String(t ?? '')
+  .replace(/[ً-ٰٟ]/g, '')
+  .replace(/[إأآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه')
+  .replace(/عبد\s+(الله|الرزاق|العزيز)/g, 'عبد$1')
+  .replace(/\s+/g, ' ').trim();
+export function nameKeys(name) {
+  const parts = normName(name).split(' ').filter(Boolean);
+  if (parts.length < 2) return parts.length ? [parts[0]] : [];
+  const keys = [parts.join(' '), parts.slice(0, 2).join(' ')];
+  if (parts.length > 2) keys.push([parts[0], parts[1], parts.at(-1)].join(' '));
+  return [...new Set(keys)];
+}
+const mentionsName = (text, keys) => {
+  const hay = normName(text);
+  return keys.some((k) => hay.includes(k));
+};
+
+// Expand the general grid's merges into placed cells {v, row, col}.
+function placedCells(grid) {
+  const placed = [], occupied = new Set();
+  grid.rows.forEach((r, ri) => {
+    let col = 0;
+    for (const c of r.cells) {
+      while (occupied.has(ri + ':' + col)) col++;
+      const [rs, cs] = c.span || [1, 1];
+      placed.push({v: String(c.v ?? ''), row: ri, col, rs, cs});
+      for (let i = 0; i < rs; i++) for (let j = 0; j < cs; j++)
+        occupied.add((ri + i) + ':' + (col + j));
+      col += cs;
+    }
+  });
+  return placed;
+}
+const splitTime = (t) => String(t || '').split('–').map((x) => x.trim());
+const ALL_DAY = ['2:00 م', '7:30 م'];
+
+// Rows [من, إلى, المهمة/الفعالية, المكان, المطلوب] tied to this name in the
+// general sheet, skipping anything the person's own tasks already cover
+// (same time slot, or same activity title). All-day rows (مسؤول صف/مرحلة،
+// فريق العمل) only fill in for people with a sparse personal schedule.
+export function linkedRows(name, baseRows = []) {
+  const keys = nameKeys(name);
+  if (!keys.length) return [];
+  const cells = placedCells(CAMP.general);
+  const at = (row, col) => cells.find((c) => c.row === row && c.col === col)?.v || '';
+  const sparse = baseRows.length < 5;
+  const covered = (from, to, title) => baseRows.some((r) =>
+    (from && r[0] === from && r[1] === to) ||
+    (title && normName(r.join(' ')).includes(normName(title).split('–')[0].trim())));
+  const out = [], seen = new Set();
+  const push = (row) => {
+    const key = row.join('|');
+    if (!seen.has(key) && !covered(row[0], row[1], row[2])) {
+      seen.add(key); out.push(row);
+    }
+  };
+
+  // مسؤول الفعالية (row 2) and مسؤول صف / مسؤول مرحلة (cols 2–3, rows 5–17).
+  if (mentionsName(at(2, 0), keys))
+    push([...ALL_DAY, 'مسؤول الفعالية', 'المخيم كامل', at(2, 0)]);
+  if (sparse) {
+    for (let ri = 5; ri <= 17; ri++) {
+      const group = at(ri, 1);
+      if (group && mentionsName(at(ri, 2), keys))
+        push([...ALL_DAY, `مسؤول صف ${group}`, 'مع طلابه طوال الفعالية',
+          `مسؤول صف ${group} في جدول الفعاليات العام`]);
+      if (mentionsName(at(ri, 3), keys)) {
+        const stage = cells.filter((c) => c.col === 0 && c.row <= ri && c.v)
+          .at(-1)?.v || '';
+        push([...ALL_DAY, `مسؤول مرحلة ${stage}`, 'مع مرحلته طوال الفعالية',
+          `مسؤول المرحلة (${stage}) في جدول الفعاليات العام`]);
+      }
+    }
+  }
+  // Period activity cells (cols 4–12 = the 9 periods, rows 5–18).
+  for (const c of cells) {
+    if (c.row < 5 || c.row > 18 || c.col < 4 || !mentionsName(c.v, keys)) continue;
+    const period = CAMP.periods[c.col - 4] || '';
+    const [from = '', to = ''] = splitTime(CAMP.times[c.col - 4]);
+    const title = c.v.split('\n')[0].trim();
+    const place = (c.v.match(/\(([^)]+)\)/) || [])[1] || '';
+    push([from, to, title, place,
+      `${period}: ${c.v.replace(/\n+/g, ' — ')}`]);
+  }
+  // الفعالية / المسؤول / المكان table (rows 21–38).
+  let activity = '';
+  for (let ri = 21; ri <= 38; ri++) {
+    const act = at(ri, 0), who = at(ri, 2), place = at(ri, 7);
+    if (act) activity = act;
+    if (!who || !mentionsName(who, keys)) continue;
+    const title = activity.replace(/\n+/g, ' — ');
+    let [from, to] = ALL_DAY;
+    const periodHit = CAMP.periods.findIndex((p) =>
+      who.includes(p) || activity.includes(p));
+    if (periodHit >= 0) [from, to] = splitTime(CAMP.times[periodHit]);
+    else if (/الاستقبال/.test(activity)) [from, to] = splitTime(CAMP.times[0]);
+    else if (/المغادرة/.test(activity)) [from, to] = splitTime(CAMP.times[8]);
+    else if (/وجبة/.test(activity)) [from, to] = splitTime(CAMP.times[6]);
+    push([from, to, title, place,
+      `مرتبط باسمك في الجدول العام — المسؤول: ${who.replace(/\n+/g, ' — ')}`]);
+  }
+  // فريق العمل (rows 41–46): only to fill a sparse personal schedule.
+  if (sparse && cells.some((c) => c.row >= 41 && c.row <= 46 &&
+      mentionsName(c.v, keys)))
+    push([...ALL_DAY, 'فريق العمل', 'المخيم', 'ضمن فريق عمل مخيم تراؤف الشتوي']);
+  const order = (r) => CAMP.times.findIndex((t) => splitTime(t)[0] === r[0]);
+  return out.sort((a, b) => order(a) - order(b));
+}
+
+// A stand-in person for an employee with no camp tasks whose name is tied to
+// general-sheet activities, so «جدولي الخاص» shows those instead of a notice.
+export function campPersonFor(employeeId, employeeName) {
+  const person = campForEmployee(employeeId);
+  if (person) return person;
+  if (!employeeName || !linkedRows(employeeName).length) return null;
+  return {emp: employeeId, name: employeeName, main: 'فعاليات مرتبطة باسمك',
+    stage: 'من الجدول العام للمخيم', tasks: []};
+}
+
 // Personal rows in مبارك-page shape: من | إلى | المهمة | المكان | المطلوب منك
 export function personalRows(person) {
   if (!person) return [];
+  let base;
   if (person.emp === 'EMP-01') {
-    return CAMP.mubarak.rows.slice(5, 15).map((r) =>
+    base = CAMP.mubarak.rows.slice(5, 15).map((r) =>
       r.cells.map((c) => String(c.v ?? '')));
+  } else {
+    base = (person.tasks || []).filter((t) => t.text).map((t) => {
+      const [from = '', to = ''] = splitTime(t.time);
+      const text = String(t.text);
+      const place = (text.match(/\(([^)]+)\)/) || [])[1] || '';
+      const task = text.split('\n')[0].replace(/\s*\([^)]+\)\s*$/, '').trim();
+      return [from, to, task || t.period, place, text.replace(/\n/g, ' — ')];
+    });
   }
-  return person.tasks.filter((t) => t.text).map((t) => {
-    const [from = '', to = ''] = String(t.time || '').split('–').map((x) => x.trim());
-    const text = String(t.text);
-    const place = (text.match(/\(([^)]+)\)/) || [])[1] || '';
-    const task = text.split('\n')[0].replace(/\s*\([^)]+\)\s*$/, '').trim();
-    return [from, to, task || t.period, place, text.replace(/\n/g, ' — ')];
-  });
+  return [...base, ...linkedRows(person.name, base)];
 }
 
 export function personalGrid(person) {
@@ -165,11 +292,14 @@ async function deliverPdf(grid, filename, share) {
 export function createCamp(React, useOps) {
   const h = React.createElement;
   return function CampNavButton() {
-    const {currentUser} = useOps();
+    const {state, currentUser} = useOps();
     const [open, setOpen] = React.useState(false);
     const [tab, setTab] = React.useState('mine');
     const [busy, setBusy] = React.useState(false);
-    const person = campForEmployee(currentUser?.employeeId);
+    const me = (state?.employees || [])
+      .find((e) => e.id === currentUser?.employeeId);
+    const person = campPersonFor(currentUser?.employeeId,
+      me?.name || currentUser?.name);
     const grid = tab === 'mine' && person ? personalGrid(person) : CAMP.general;
     const title = tab === 'mine'
       ? `مهامي في المخيم — ${person?.name || ''}` : 'جدول فعاليات مخيم تراؤف الشتوي';
@@ -229,7 +359,7 @@ export function createCamp(React, useOps) {
             btn('إغلاق', () => setOpen(false))),
           tab === 'mine' && !person
             ? h('p', {style: {textAlign: 'center', padding: 28, color: NAVY, fontWeight: 700}},
-                'ما لك مهمة مسجلة في جدول المخيم، شوف «الجدول العام» لكل الفعاليات.')
+                'بحثنا باسمك في جدول المخيم العام وفريق العمل وما لقينا فعالية مرتبطة فيك، شوف «الجدول العام» لكل الفعاليات.')
             : table)));
   };
 }
