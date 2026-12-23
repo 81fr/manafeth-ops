@@ -1,4 +1,4 @@
-import {authenticate,login,getPlan,swap,credentials,safeguard,permitted,filteredState,absenceCover,adminOverview,resetPassword,directoryImport,forgotPassword,resetWithToken,setEmployeeEmail,setEmployeePhone,importPhones} from './access.js';
+import {authenticate,login,getPlan,swap,credentials,safeguard,permitted,filteredState,absenceCover,adminOverview,resetPassword,directoryImport,forgotPassword,resetWithToken,setEmployeeEmail,setEmployeePhone,importPhones,campStudentLinks,campStudentSearch,campStudentAdd,campStudentDelete} from './access.js';
 
 const ORIGIN='https://81fr.github.io';
 const CORS_HEADERS = {
@@ -145,6 +145,10 @@ export default {
       if(post && path==='/api/admin/set-phone')return await setEmployeePhone(env.DB,ctx,body,jsonResponse);
       if(post && path==='/api/admin/import-phones')return await importPhones(env.DB,ctx,body,jsonResponse);
       if(post && path==='/api/directory/import')return await directoryImport(env.DB,ctx,body,jsonResponse);
+      if(!post && path==='/api/camp/student-links')return await campStudentLinks(env.DB,ctx,jsonResponse);
+      if(!post && path==='/api/camp/students')return await campStudentSearch(env.DB,ctx,new URL(request.url).searchParams.get('q')||'',jsonResponse);
+      if(post && path==='/api/camp/student-links')return await campStudentAdd(env.DB,ctx,body,jsonResponse);
+      if(post && path==='/api/camp/student-links/delete')return await campStudentDelete(env.DB,ctx,body,jsonResponse);
       body=safeguard(body);
       if (request.method === 'GET' && path === '/api/bootstrap') {
         const [evRows,audRows,ntfRows,plan,roster]=await Promise.all([

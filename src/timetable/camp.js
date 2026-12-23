@@ -1,5 +1,5 @@
-import {CAMP} from './campData.js?v=2026.12.23-4';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-4';
+import {CAMP} from './campData.js?v=2026.12.23-5';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-5';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -11,9 +11,11 @@ export function campForEmployee(employeeId) {
 
 // Faisal 2026-12-23: Abdulrazzaq (EMP-37, club manager) sees the full general
 // schedule by default and may pick any employee to view his personal camp
-// schedule. Same for Faisal himself (EMP-38) and the system admin (EMP-00);
-// nobody else gets the picker. Abdullah Habbas (EMP-26) is on leave.
-export const CAMP_MANAGERS = ['EMP-37', 'EMP-38', 'EMP-00'];
+// schedule; same for Faisal (EMP-38), admin (EMP-00) and the department
+// heads Fahad Zamel (EMP-30), Saad Awad (EMP-31), Mashhour Muhammad
+// (EMP-17). They also link students to activities (server-checked).
+// Abdullah Habbas (EMP-26) is on leave.
+export const CAMP_MANAGERS = ['EMP-37', 'EMP-38', 'EMP-00', 'EMP-30', 'EMP-31', 'EMP-17'];
 export const CAMP_ON_LEAVE = ['EMP-26'];
 export const isCampManager = (employeeId) => CAMP_MANAGERS.includes(employeeId);
 export const isOnCampLeave = (employeeId, record) =>
@@ -299,7 +301,46 @@ async function deliverPdf(grid, filename, share) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-export function createCamp(React, useOps) {
+
+// Activity cells that can carry linked students: period activities
+// (rows 5–18, cols 4–12) and the الفعالية table (rows 21–38, col 0).
+// Key is the placed cell's row:col, stable for this sheet.
+export function activityKey(row, col, value) {
+  const v = String(value ?? '').trim();
+  if (!v || v === '—' || v === 'null') return null;
+  if (row >= 5 && row <= 18 && col >= 4) return row + ':' + col;
+  if (row >= 21 && row <= 38 && col === 0) return row + ':' + col;
+  return null;
+}
+export const activityTitle = (value) =>
+  String(value ?? '').replace(/\n+/g, ' — ').trim().slice(0, 300);
+
+// General grid with linked student names appended inside their activity
+// cells, so print/PDF/share carry them too.
+export function gridWithStudents(grid, links = []) {
+  if (!links.length) return grid;
+  const byKey = new Map();
+  for (const l of links) {
+    if (!byKey.has(l.activityKey)) byKey.set(l.activityKey, []);
+    byKey.get(l.activityKey).push(l.studentName);
+  }
+  const placed = placedCells(grid);
+  const keyAt = new Map(placed.map((c) => [c.row + ':' + c.col, c]));
+  let ri = -1;
+  return {...grid, rows: grid.rows.map((r) => {
+    ri++;
+    const occupied = new Set(placed.filter((c) => c.row === ri).map((c) => c.col));
+    let col = -1;
+    return {...r, cells: r.cells.map((c) => {
+      do { col++; } while (!occupied.has(col));
+      const names = byKey.get(ri + ':' + col);
+      return names?.length
+        ? {...c, v: String(c.v ?? '') + '\n🎓 ' + names.join('، ')} : c;
+    })};
+  })};
+}
+
+export function createCamp(React, useOps, api) {
   const h = React.createElement;
   return function CampNavButton() {
     const {state, currentUser} = useOps();
@@ -308,6 +349,58 @@ export function createCamp(React, useOps) {
     const [tab, setTab] = React.useState('mine');
     const [pickedId, setPickedId] = React.useState('');
     const [busy, setBusy] = React.useState(false);
+    const [links, setLinks] = React.useState([]);
+    const [adding, setAdding] = React.useState(null); // {key,title}
+    const [studentName, setStudentName] = React.useState('');
+    const [suggestions, setSuggestions] = React.useState([]);
+    const [linkError, setLinkError] = React.useState('');
+    React.useEffect(() => {
+      if (!open || !api?.request) return;
+      let live = true;
+      api.request('/api/camp/student-links')
+        .then((r) => { if (live && r?.ok) setLinks(r.links || []); })
+        .catch(() => {});
+      return () => { live = false; };
+    }, [open]);
+    const linksByKey = new Map();
+    for (const l of links) {
+      if (!linksByKey.has(l.activityKey)) linksByKey.set(l.activityKey, []);
+      linksByKey.get(l.activityKey).push(l);
+    }
+    const searchStudents = async (q) => {
+      setStudentName(q);
+      if (!manager || q.trim().length < 2 || !api?.request) {
+        setSuggestions([]); return;
+      }
+      try {
+        const r = await api.request('/api/camp/students?q=' + encodeURIComponent(q.trim()));
+        if (r?.ok) setSuggestions(r.students || []);
+      } catch { setSuggestions([]); }
+    };
+    const addStudent = async () => {
+      if (!adding || !studentName.trim()) return;
+      setBusy(true); setLinkError('');
+      try {
+        const match = suggestions.find((x) => x.name === studentName.trim());
+        const r = await api.request('/api/camp/student-links', {
+          activityKey: adding.key, activityTitle: adding.title,
+          studentName: studentName.trim(), studentId: match?.id || ''});
+        if (r?.ok) {
+          setLinks((prev) => [...prev, r.link]);
+          setStudentName(''); setSuggestions([]);
+        } else setLinkError(r?.error || 'تعذر إضافة الطالب.');
+      } catch { setLinkError('تعذر إضافة الطالب، حاول مرة ثانية.'); }
+      finally { setBusy(false); }
+    };
+    const removeStudent = async (link) => {
+      setBusy(true); setLinkError('');
+      try {
+        const r = await api.request('/api/camp/student-links/delete', {id: link.id});
+        if (r?.ok) setLinks((prev) => prev.filter((x) => x.id !== link.id));
+        else setLinkError(r?.error || 'تعذر حذف الربط.');
+      } catch { setLinkError('تعذر حذف الربط.'); }
+      finally { setBusy(false); }
+    };
     const employees = (state?.employees || [])
       .filter((e) => e?.id && !e.isExcluded && e.isActive !== false)
       .slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
@@ -319,25 +412,53 @@ export function createCamp(React, useOps) {
     const onLeave = isOnCampLeave(viewedId, viewed);
     const person = campPersonFor(viewedId, viewed?.name || currentUser?.name);
     const personal = tab !== 'general';
-    const grid = personal && person ? personalGrid(person) : CAMP.general;
+    const grid = personal && person ? personalGrid(person)
+      : gridWithStudents(CAMP.general, links);
     const title = personal
       ? `مهام المخيم — ${person?.name || viewed?.name || ''}`
       : 'جدول فعاليات مخيم تراؤف الشتوي';
     const file = (personal ? 'مهام-المخيم' : 'جدول-مخيم-تراؤف-الشتوي') + '.pdf';
 
-    const cell = (c, i) => h('td', {
-      key: i, rowSpan: c.span?.[0], colSpan: c.span?.[1],
-      style: {background: c.bg || '#fff', color: c.fg || NAVY,
-        fontWeight: c.b ? 800 : 400, fontSize: Math.max(11, c.s || 12),
-        border: '1px solid #b9c6cb', padding: 6, textAlign: 'center',
-        verticalAlign: 'middle', whiteSpace: 'pre-line', fontFamily: FONT},
-    }, String(c.v ?? ''));
+    const placed = personal ? [] : placedCells(CAMP.general);
+    const cell = (c, i, ri, col) => {
+      const key = personal ? null : activityKey(ri, col, c.v);
+      const linked = key ? (linksByKey.get(key) || []) : [];
+      return h('td', {
+        key: i, rowSpan: c.span?.[0], colSpan: c.span?.[1],
+        style: {background: c.bg || '#fff', color: c.fg || NAVY,
+          fontWeight: c.b ? 800 : 400, fontSize: Math.max(11, c.s || 12),
+          border: '1px solid #b9c6cb', padding: 6, textAlign: 'center',
+          verticalAlign: 'middle', whiteSpace: 'pre-line', fontFamily: FONT},
+      }, String(c.v ?? ''),
+        linked.length > 0 && h('div', {style: {marginTop: 6, display: 'flex',
+          flexWrap: 'wrap', gap: 4, justifyContent: 'center'}},
+          linked.map((l) => h('span', {key: l.id, title: 'أضافه ' + l.addedByName,
+            style: {background: NAVY, color: '#fff', borderRadius: 999,
+              padding: '2px 9px', fontSize: 12, fontWeight: 700}},
+            '🎓 ' + l.studentName,
+            manager && h('button', {type: 'button', disabled: busy,
+              'aria-label': 'حذف ربط ' + l.studentName,
+              onClick: () => removeStudent(l),
+              style: {background: 'none', border: 'none', color: YELLOW,
+                cursor: 'pointer', fontWeight: 900, padding: '0 2px'}}, '×')))),
+        key && manager && h('div', {style: {marginTop: 6}},
+          h('button', {type: 'button', disabled: busy,
+            onClick: () => { setAdding({key, title: activityTitle(c.v)});
+              setStudentName(''); setSuggestions([]); setLinkError(''); },
+            style: {border: `1.5px dashed ${NAVY}`, background: 'rgba(255,255,255,0.75)',
+              color: NAVY, borderRadius: 999, padding: '3px 12px', cursor: 'pointer',
+              fontWeight: 800, fontFamily: FONT, fontSize: 12}},
+            '＋ إضافة طالب')));
+    };
     const table = h('div', {style: {overflowX: 'auto'}},
       h('table', {style: {borderCollapse: 'collapse', width: '100%', minWidth: personal ? 720 : 1280}},
         h('colgroup', null, grid.widths.map((w, i) =>
           h('col', {key: i, style: {width: w * 7}}))),
-        h('tbody', null, grid.rows.map((r, ri) =>
-          h('tr', {key: ri}, r.cells.map(cell))))));
+        h('tbody', null, (personal ? grid : CAMP.general).rows.map((r, ri) => {
+          const cols = placed.filter((c) => c.row === ri).map((c) => c.col);
+          return h('tr', {key: ri},
+            r.cells.map((c, i) => cell(c, i, ri, personal ? i : cols[i])));
+        }))));
     const btn = (label, onClick, primary) => h('button', {
       type: 'button', disabled: busy, onClick,
       style: {minHeight: 42, padding: '8px 16px', borderRadius: 10, cursor: 'pointer',
@@ -390,6 +511,23 @@ export function createCamp(React, useOps) {
             btn('📄 PDF', act(() => deliverPdf(grid, file, false))),
             btn('📤 مشاركة PDF', act(() => deliverPdf(grid, file, true))),
             btn('إغلاق', () => setOpen(false))),
+          adding && manager && h('div', {style: {display: 'flex', flexWrap: 'wrap',
+            gap: 8, alignItems: 'center', background: SKY, borderRadius: 12,
+            padding: 10, marginBottom: 12}},
+            h('strong', {style: {color: NAVY}},
+              'ربط طالب بفعالية: ', adding.title),
+            h('input', {value: studentName, list: 'camp-students',
+              placeholder: 'اسم الطالب…', 'aria-label': 'اسم الطالب',
+              onChange: (e) => searchStudents(e.target.value),
+              onKeyDown: (e) => { if (e.key === 'Enter') addStudent(); },
+              style: {minHeight: 42, padding: '8px 12px', borderRadius: 10,
+                border: `1.5px solid ${NAVY}`, fontFamily: FONT, minWidth: 220}}),
+            h('datalist', {id: 'camp-students'},
+              suggestions.map((x) => h('option', {key: x.id, value: x.name}))),
+            btn('إضافة', addStudent, true),
+            btn('إلغاء', () => setAdding(null)),
+            linkError && h('span', {style: {color: '#b00020', fontWeight: 700}}, linkError)),
+          !adding && linkError && h('p', {style: {color: '#b00020', fontWeight: 700}}, linkError),
           personal && onLeave
             ? h('p', {style: {textAlign: 'center', padding: 28, color: NAVY, fontWeight: 700}},
                 `🌴 ${viewed?.name || ''} في إجازة، فما عنده مهام في مخيم تراؤف الشتوي.`)

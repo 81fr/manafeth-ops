@@ -575,3 +575,69 @@ export function filteredState(actor,input,previous) {
  }
  return safeguard(out);
 }
+
+// ---- Camp: department heads link students to winter-camp activities ----
+// Full camp permission (general schedule + employee picker + student links):
+// Abdulrazzaq (club manager), Faisal, admin, and the department heads
+// Fahad Zamel, Saad Awad and Mashhour Muhammad (Faisal, 2026-12-23).
+export const CAMP_MANAGERS=['EMP-37','EMP-38','EMP-00','EMP-30','EMP-31','EMP-17'];
+const isCampManager=actor=>CAMP_MANAGERS.includes(actor?.id);
+const cleanText=(v,max)=>typeof v==='string'?v.replace(/\s+/g,' ').trim().slice(0,max):'';
+export async function campStudentLinks(db,ctx,reply){
+ const rows=await db.prepare(`SELECT id,activity_key,activity_title,student_id,student_name,
+  added_by,added_by_name,created_at FROM camp_student_links ORDER BY created_at`).all();
+ return reply({ok:true,canManage:isCampManager(ctx.actor),
+  links:(rows?.results||[]).map(r=>({id:r.id,activityKey:r.activity_key,
+   activityTitle:r.activity_title,studentId:r.student_id,studentName:r.student_name,
+   addedBy:r.added_by,addedByName:r.added_by_name,createdAt:r.created_at}))});
+}
+export async function campStudentSearch(db,ctx,query,reply){
+ if(!isCampManager(ctx.actor))return reply(blank(),403);
+ const q=cleanText(query,80);
+ if(!q)return reply({ok:true,students:[]});
+ const rows=await db.prepare('SELECT id,name FROM ops_directory WHERE name LIKE ? OR id LIKE ? ORDER BY name LIMIT 20')
+  .bind('%'+q.replace(/[%_]/g,'')+'%','%'+q.replace(/[%_]/g,'')+'%').all();
+ return reply({ok:true,students:rows?.results||[]});
+}
+export async function campStudentAdd(db,ctx,body,reply){
+ const {actor}=ctx;
+ if(!isCampManager(actor))return reply(blank(),403);
+ const activityKey=cleanText(body?.activityKey,40);
+ const activityTitle=cleanText(body?.activityTitle,300);
+ const studentName=cleanText(body?.studentName,200);
+ const studentId=cleanText(body?.studentId,64)||null;
+ if(!/^\d{1,3}:\d{1,3}$/.test(activityKey)||!activityTitle||!studentName)
+  return reply({ok:false,error:'اكتب اسم الطالب أولًا.'},400);
+ if(!await attempt(db,'camp-link:'+actor.id,60))return reply(blank(),429);
+ const dup=await db.prepare('SELECT id FROM camp_student_links WHERE activity_key=? AND student_name=?')
+  .bind(activityKey,studentName).first();
+ if(dup)return reply({ok:false,error:'هذا الطالب مرتبط بهذه الفعالية أصلًا.'},409);
+ const id='CSL-'+crypto.randomUUID(),now=new Date().toISOString();
+ const log=auditEntry(actor,'camp_student_link','ربط طالب بفعالية مخيم',id,activityTitle,
+  `ربط الطالب ${studentName} بفعالية «${activityTitle}» في مخيم تراؤف الشتوي.`,
+  {activityKey,activityTitle,studentId,studentName});
+ const [write,logged]=await db.batch([
+  db.prepare(`INSERT INTO camp_student_links(id,activity_key,activity_title,student_id,student_name,added_by,added_by_name,created_at)
+   VALUES(?,?,?,?,?,?,?,?)`).bind(id,activityKey,activityTitle,studentId,studentName,actor.id,actor.name,now),
+  db.prepare('INSERT INTO audit_logs(id,timestamp,payload) VALUES(?,?,?)')
+   .bind(log.id,log.timestamp,JSON.stringify(log))]);
+ if(write.meta.changes!==1||logged.meta.changes!==1)return reply(blank(),409);
+ return reply({ok:true,link:{id,activityKey,activityTitle,studentId,studentName,
+  addedBy:actor.id,addedByName:actor.name,createdAt:now}});
+}
+export async function campStudentDelete(db,ctx,body,reply){
+ const {actor}=ctx;
+ if(!isCampManager(actor))return reply(blank(),403);
+ const id=cleanText(body?.id,80);
+ const row=id&&await db.prepare('SELECT * FROM camp_student_links WHERE id=?').bind(id).first();
+ if(!row)return reply(blank(),404);
+ const log=auditEntry(actor,'camp_student_link','حذف ربط طالب بفعالية مخيم',id,row.activity_title,
+  `حذف ربط الطالب ${row.student_name} من فعالية «${row.activity_title}» في مخيم تراؤف الشتوي.`,
+  {activityKey:row.activity_key,studentName:row.student_name});
+ const [write,logged]=await db.batch([
+  db.prepare('DELETE FROM camp_student_links WHERE id=?').bind(id),
+  db.prepare('INSERT INTO audit_logs(id,timestamp,payload) VALUES(?,?,?)')
+   .bind(log.id,log.timestamp,JSON.stringify(log))]);
+ if(write.meta.changes!==1||logged.meta.changes!==1)return reply(blank(),409);
+ return reply({ok:true,id});
+}

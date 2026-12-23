@@ -41,3 +41,12 @@ CREATE INDEX IF NOT EXISTS ops_reset_token_employee
 -- Employee mobile for free wa.me schedule links (manager-managed only,
 -- audit masked). Existing databases:
 --   ALTER TABLE ops_auth ADD COLUMN phone TEXT;
+-- Camp student links: students attached to winter-camp activities by
+-- department heads (write/delete server-checked), readable by signed-in staff.
+CREATE TABLE IF NOT EXISTS camp_student_links (
+ id TEXT PRIMARY KEY, activity_key TEXT NOT NULL, activity_title TEXT NOT NULL,
+ student_id TEXT, student_name TEXT NOT NULL,
+ added_by TEXT NOT NULL, added_by_name TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS camp_student_links_activity
+ ON camp_student_links(activity_key, created_at);

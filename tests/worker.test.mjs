@@ -396,3 +396,26 @@ test('EMP-31 session never expires until logout; others still expire',async()=>{
  assert.equal((await request('logout',{},relogin.body.token)).status,200);
  assert.equal((await request('bootstrap',null,relogin.body.token)).status,401);
 });
+
+test('camp student links: department heads write, staff read, others denied',async()=>{
+ const {request,enroll,db}=fixture();
+ db.prepare("INSERT INTO ops_directory(id,name) VALUES('ST-1','طالب تجريبي')").run();
+ const head=await enroll('EMP-30'); // Fahad Zamel, department head
+ const staff=await enroll('EMP-20');
+ assert.equal((await request('camp/student-links')).status,401);
+ assert.equal((await request('camp/student-links',{activityKey:'28:0',activityTitle:'إيتكيت المجالس',studentName:'طالب تجريبي'},staff.token)).status,403);
+ const added=await request('camp/student-links',{activityKey:'28:0',activityTitle:'إيتكيت المجالس',studentName:'طالب تجريبي',studentId:'ST-1'},head.token);
+ assert.equal(added.status,200); assert.equal(added.body.link.addedBy,'EMP-30');
+ assert.equal((await request('camp/student-links',{activityKey:'28:0',activityTitle:'إيتكيت المجالس',studentName:'طالب تجريبي'},head.token)).status,409);
+ const read=await request('camp/student-links',null,staff.token);
+ assert.equal(read.status,200); assert.equal(read.body.links.length,1);
+ assert.equal(read.body.canManage,false);
+ const search=await request('camp/students?q='+encodeURIComponent('طالب'),null,head.token);
+ assert.equal(search.body.students[0].id,'ST-1');
+ assert.equal((await request('camp/students?q=x',null,staff.token)).status,403);
+ assert.equal((await request('camp/student-links/delete',{id:added.body.link.id},staff.token)).status,403);
+ assert.equal((await request('camp/student-links/delete',{id:added.body.link.id},head.token)).status,200);
+ assert.equal((await request('camp/student-links',null,head.token)).body.links.length,0);
+ const audits=db.prepare("SELECT payload FROM audit_logs WHERE payload LIKE '%camp_student_link%'").all();
+ assert.equal(audits.length,2);
+});

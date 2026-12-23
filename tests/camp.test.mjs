@@ -68,11 +68,24 @@ test('full personal schedules are not duplicated by linked activities', () => {
 test('camp manager picker and leave notice are identity-scoped', async () => {
   const {isCampManager, isOnCampLeave, CAMP_MANAGERS} =
     await import('../src/timetable/camp.js');
-  assert.deepEqual(CAMP_MANAGERS, ['EMP-37', 'EMP-38', 'EMP-00']);
+  assert.deepEqual(CAMP_MANAGERS, ['EMP-37', 'EMP-38', 'EMP-00', 'EMP-30', 'EMP-31', 'EMP-17']);
+  for (const id of ['EMP-30', 'EMP-31', 'EMP-17']) assert.equal(isCampManager(id), true, id);
   assert.equal(isCampManager('EMP-37'), true);
   assert.equal(isCampManager('EMP-01'), false);
   assert.equal(isCampManager(undefined), false);
   assert.equal(isOnCampLeave('EMP-26'), true);
   assert.equal(isOnCampLeave('EMP-01', {onLeave: true}), true);
   assert.equal(isOnCampLeave('EMP-01', {}), false);
+});
+
+test('camp activity cells and linked students in print grid', async () => {
+  const {activityKey, gridWithStudents} = await import('../src/timetable/camp.js');
+  assert.equal(activityKey(5, 6, 'الضيافة'), '5:6');
+  assert.equal(activityKey(28, 0, 'إيتكيت المجالس'), '28:0');
+  assert.equal(activityKey(5, 2, 'مبارك'), null);
+  assert.equal(activityKey(18, 4, '—'), null);
+  const grid = gridWithStudents(CAMP.general, [
+    {activityKey: '28:0', studentName: 'طالب تجريبي'}]);
+  assert.match(grid.rows[28].cells[0].v, /🎓 طالب تجريبي/);
+  assert.doesNotMatch(CAMP.general.rows[28].cells[0].v, /طالب تجريبي/);
 });
