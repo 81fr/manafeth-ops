@@ -90,15 +90,19 @@ test('camp activity cells and linked students in print grid', async () => {
   assert.doesNotMatch(CAMP.general.rows[28].cells[0].v, /طالب تجريبي/);
 });
 
-test('camp dialog escapes the mobile sidebar transform (top-layer dialog)', async () => {
+test('camp is an in-platform page, table scaled to fit, no popup', async () => {
   const fs = await import('node:fs');
   const js = fs.readFileSync(new URL('../src/timetable/camp.js', import.meta.url), 'utf8');
   const css = fs.readFileSync(new URL('../src/timetable/swap.css', import.meta.url), 'utf8');
-  // A position:fixed overlay inside the transformed mobile sidebar gets
-  // squeezed/shifted on phones; the native dialog top layer does not.
-  assert.match(js, /h\('dialog'/);
-  assert.match(js, /showModal/);
-  assert.doesNotMatch(js, /position: 'fixed'/);
-  assert.match(css, /@media \(max-width:640px\)\{[^}]*\.camp-dialog\{width:100dvw/);
-  assert.match(css, /\.camp-tablewrap\{overflow-x:auto/);
+  const integration = fs.readFileSync(
+    new URL('../src/timetable/integration.js', import.meta.url), 'utf8');
+  // Faisal 2026-12-23: no dialog/popup; a section inside the platform,
+  // whole table shrunk to screen width with zoom controls.
+  assert.doesNotMatch(js, /h\('dialog'/);
+  assert.doesNotMatch(js, /showModal/);
+  assert.match(js, /className: 'camp-page'/);
+  assert.match(js, /transform: `scale\(\$\{scale\}\)`/);
+  assert.match(js, /onNavigate\?\.\('camp'\)/);
+  assert.match(integration, /he==="camp"&&e\.jsx\(OpsCampPage/);
+  assert.match(css, /\.camp-page\{overflow:hidden\}/);
 });
