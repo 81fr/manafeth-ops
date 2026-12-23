@@ -1,6 +1,6 @@
-import {CAMP} from './campData.js?v=2026.12.23-14';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-14';
-import {waMeLink} from './opsPlusLogic.js?v=2026.12.23-14';
+import {CAMP} from './campData.js?v=2026.12.23-15';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-15';
+import {waMeLink} from './opsPlusLogic.js?v=2026.12.23-15';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -146,9 +146,87 @@ export function linkedRows(name, baseRows = [], general = CAMP.general) {
 export function campPersonFor(employeeId, employeeName) {
   const person = campForEmployee(employeeId);
   if (person) return person;
-  if (!employeeName || !linkedRows(employeeName).length) return null;
+  if (!employeeName || (!linkedRows(employeeName).length &&
+      !helpersForPerson({emp: employeeId, name: employeeName}).length)) return null;
   return {emp: employeeId, name: employeeName, main: 'فعاليات مرتبطة باسمك',
     stage: 'من الجدول العام للمخيم', tasks: []};
+}
+
+// Student helpers (اللجنة الطلابية) from Faisal's PDF «الطلاب المساعدين (2)»
+// 2026-12-23: right column = student, middle = task, left = supervisor(s).
+// Each student is tied to his supervisor(s) and shows in that supervisor's
+// «جدولي الخاص», in the general view, and in the «الطلاب المساعدون» tab.
+export const CAMP_HELPERS = [
+  {student: 'ساكت مبارك الشمري', task: 'رئيس اللجنة الطلابية',
+    supervisors: [{name: 'عبدالرزاق محمد العنزي', emp: 'EMP-37'}]},
+  {student: 'فراج سالم الشمري', task: 'مساعد مشرف الاستقبال وإتيكيت المجالس',
+    supervisors: [{name: 'سلطان قيصوم الشمري', emp: 'EMP-19'},
+      {name: 'حمدان مرزوق الشمري', emp: 'EMP-32'}]},
+  {student: 'ماجد ناصر السهلي', task: 'مساعد المشرف الاجتماعي',
+    supervisors: [{name: 'عمر محمد العنزي', emp: 'EMP-10'}]},
+  {student: 'خالد لافي الشمري', task: 'مساعد مشرف النظام',
+    supervisors: [{name: 'محمد عواد البذالي', emp: null}]},
+  {student: 'نواف عبدالعزيز الشمري', task: 'مساعد مشرف النظام',
+    supervisors: [{name: 'نواف خلف العنزي', emp: 'EMP-34'}]},
+  {student: 'يعقوب محمد الحربي', task: 'مساعد مشرف النظام',
+    supervisors: [{name: 'فهد زامل العنزي', emp: 'EMP-30'}]},
+  {student: 'علي لافي الحربي', task: 'مساعد مشرف النظام',
+    supervisors: [{name: 'أحمد غانم العتيبي', emp: 'EMP-35'}]},
+  {student: 'سند عبدالله الفضلي', task: 'مساعد مشرف النظام',
+    supervisors: [{name: 'صالح غانم العتيبي', emp: 'EMP-15'}]},
+  {student: 'زياد فهد الحربي', task: 'مساعد مشرف مسابقة أفضل طبق حلى',
+    supervisors: [{name: 'رائد مسير الشمري', emp: 'EMP-28'},
+      {name: 'قاسم سعود العنزي', emp: 'EMP-23'}]},
+  {student: 'ثامر محمد العنزي', task: 'مساعد مشرف مسابقة أفضل طبق حلى',
+    supervisors: [{name: 'رائد مسير الشمري', emp: 'EMP-28'},
+      {name: 'يوسف عبيد العنزي', emp: 'EMP-22'}]},
+  {student: 'أحمد محمد خلف الشمري', task: 'مساعد مشرف مسابقة إتيكيت المجالس',
+    supervisors: [{name: 'أحمد مقبل الحربي', emp: 'EMP-20'}]},
+  {student: 'راكان أحمد العنزي', task: 'مساعد مشرف الألعاب الشعبية',
+    supervisors: [{name: 'محمد نومان الشمري', emp: 'EMP-06'}]},
+  {student: 'عبدالله ضميد السمري', task: 'مساعد مشرف الألعاب الشعبية',
+    supervisors: [{name: 'محمد نومان الشمري', emp: 'EMP-06'}]},
+  {student: 'عبدالعزيز غربي العنزي', task: 'مساعد مشرف الألعاب الشعبية',
+    supervisors: [{name: 'محمد نومان الشمري', emp: 'EMP-06'}]},
+  {student: 'عبدالرحمن سعد الجميلي', task: 'مساعد مشرف الألعاب الشعبية',
+    supervisors: [{name: 'محمد نومان الشمري', emp: 'EMP-06'}]},
+  {student: 'محمد ناصر المريشد', task: 'مساعد المشرف الثقافي',
+    supervisors: [{name: 'إسماعيل حسن العنزي', emp: 'EMP-24'}]},
+  {student: 'عبدالله خالد كحيل', task: 'مساعد مشرف مسابقة أفضل طبق حلى',
+    supervisors: [{name: 'رائد مسير الشمري', emp: 'EMP-28'},
+      {name: 'يوسف عبيد العنزي', emp: 'EMP-22'}]},
+  {student: 'سلطان محمد جدعي', task: 'مساعد مشرف الألعاب الشعبية',
+    supervisors: [{name: 'محمد نومان الشمري', emp: 'EMP-06'}]},
+  {student: 'راكان علي الطيار', task: 'مساعد المشرف الثقافي',
+    supervisors: [{name: 'قاسم سعود العنزي', emp: 'EMP-23'}]},
+];
+export function helpersForPerson(person) {
+  if (!person) return [];
+  const keys = nameKeys(person.name);
+  return CAMP_HELPERS.filter((x) => x.supervisors.some((sup) =>
+    (sup.emp && person.emp && sup.emp === person.emp) ||
+    mentionsName(sup.name, keys) || mentionsName(person.name, nameKeys(sup.name))));
+}
+// Full helpers table in the PDF's own shape/colors (مساعد | مهمة | مشرف).
+export function helpersGrid() {
+  const head = [
+    [{v: 'سجل متابعة اللجنة الطلابية — مساعدو الطلاب أثناء برنامج المخيم',
+      bg: NAVY, fg: YELLOW, b: true, s: 20, span: [1, 3]}],
+    [{v: `مخيم تراؤف الشتوي  |  إجمالي أعضاء اللجنة: ${CAMP_HELPERS.length} طالبًا`,
+      bg: YELLOW, fg: NAVY, b: true, s: 15, span: [1, 3]}],
+    ['اسم المساعد', 'المهمة', 'اسم المشرف'].map((v) =>
+      ({v, bg: NAVY, fg: '#FFFFFF', b: true, s: 15})),
+  ];
+  const body = CAMP_HELPERS.map((x, i) => [
+    {v: '🎓 ' + x.student, bg: i % 2 ? '#EAF4FA' : '#FFFFFF', fg: NAVY, b: true, s: 15},
+    {v: x.task, bg: i % 2 ? '#EAF4FA' : '#FFFFFF', fg: NAVY, b: false, s: 14},
+    {v: x.supervisors.map((sup) => sup.name).join(' و '),
+      bg: i % 2 ? '#EAF4FA' : '#FFFFFF', fg: NAVY, b: true, s: 15},
+  ]);
+  const foot = [[{v: 'نادي تراؤف للبنين  |  قسم المساندة والتحفيز',
+    bg: NAVY, fg: '#FFFFFF', b: true, s: 11, span: [1, 3]}]];
+  return {widths: [62, 78, 80],
+    rows: [...head, ...body, ...foot].map((cells) => ({cells}))};
 }
 
 // Personal rows in مبارك-page shape: من | إلى | المهمة | المكان | المطلوب منك
@@ -220,11 +298,24 @@ export function personalGrid(person, general = CAMP.general) {
     v, bg: i < 2 ? SAND : (i === 4 ? '#FFFFFF' : SKY), fg: NAVY,
     b: i < 4, s: i === 4 ? 12 : 14,
   })));
+  const helpers = helpersForPerson(person);
+  const helperRows = helpers.length ? [
+    [{v: `🧑‍🎓 الطلاب المساعدون معك (${helpers.length})`, bg: NAVY, fg: YELLOW,
+      b: true, s: 16, span: [1, 5]}],
+    ...helpers.map((x) => [
+      {v: '🎓', bg: SAND, fg: NAVY, b: true, s: 14},
+      {v: 'مساعدك', bg: SAND, fg: NAVY, b: true, s: 13},
+      {v: x.student, bg: YELLOW, fg: NAVY, b: true, s: 15},
+      {v: x.task, bg: SKY, fg: NAVY, b: true, s: 13},
+      {v: 'مشرفك عليه: ' + x.supervisors.map((sup) => sup.name).join(' و '),
+        bg: '#FFFFFF', fg: NAVY, b: false, s: 12},
+    ]),
+  ] : [];
   const foot = [
     [{v: 'نادي تراؤف للبنين', bg: NAVY, fg: '#FFFFFF', b: true, s: 11, span: [1, 5]}],
   ];
   return {widths: [13, 13, 31, 25, 58],
-    rows: [...head, ...body, ...foot].map((cells) => ({cells}))};
+    rows: [...head, ...body, ...helperRows, ...foot].map((cells) => ({cells}))};
 }
 
 // Every sheet of Faisal's workbook is in the platform (2026-12-23): picking
@@ -527,6 +618,13 @@ export function searchCamp(query, links = [], general = CAMP.general) {
         detail: v.replace(/\n+/g, ' — ').slice(0, 160),
         key: c.row + ':' + c.col});
   }
+  for (const x of CAMP_HELPERS)
+    if (normName(x.student).includes(q) || normName(x.task).includes(q) ||
+        x.supervisors.some((sup) => normName(sup.name).includes(q)))
+      out.push({kind: 'طالب مساعد', label: '🎓 ' + x.student,
+        detail: x.task + ' — مشرفه: ' +
+          x.supervisors.map((sup) => sup.name).join(' و '),
+        emp: x.supervisors.find((sup) => sup.emp)?.emp || null, helpers: true});
   for (const s of CAMP.staff)
     if (normName(s.name).includes(q) || normName(s.main).includes(q))
       out.push({kind: 'موظف', label: s.name, detail: s.main, emp: s.emp});
@@ -559,6 +657,8 @@ export function campWhatsappText(person, general = CAMP.general) {
   return [`*مخيم تراؤف الشتوي — ${CAMP.date}*`,
     `جدولك يا ${person.name} (${person.main}):`,
     ...rows.map((r) => `• ${r[0]}–${r[1]}: ${r[2]}${r[3] ? ' — ' + r[3] : ''}`),
+    ...helpersForPerson(person).map((x) =>
+      `🎓 طالبك المساعد: ${x.student} (${x.task})`),
     'المنصة: https://81fr.github.io/manafeth-ops/'].join('\n');
 }
 
@@ -845,16 +945,19 @@ export function createCamp(React, useOps, api) {
     const stage = CAMP_STAGES.find((x) => tab === 'stage:' + x.id);
     const grids = personal
       ? (person ? [personalGrid(person, generalGrid)] : [])
-      : tab === 'general' ? [gridWithStudents(generalGrid, links)]
+      : tab === 'general' ? [gridWithStudents(generalGrid, links), helpersGrid()]
+      : tab === 'helpers' ? [helpersGrid()]
       : tab === 'tasks' ? [tasksGrid]
       : stage ? stageGrids(stage.id) : [];
     const grid = grids[0] || CAMP.general;
     const title = personal
       ? `مهام المخيم — ${person?.name || viewed?.name || ''}`
+      : tab === 'helpers' ? 'الطلاب المساعدون — مخيم تراؤف الشتوي'
       : tab === 'tasks' ? 'مهام موظفي مخيم تراؤف الشتوي'
       : stage ? `جدول فعاليات المرحلة ${stage.label} — مخيم تراؤف الشتوي`
       : 'جدول فعاليات مخيم تراؤف الشتوي';
     const file = (personal ? 'مهام-المخيم'
+      : tab === 'helpers' ? 'الطلاب-المساعدون-المخيم'
       : tab === 'tasks' ? 'مهام-موظفي-المخيم'
       : stage ? 'مخيم-تراؤف-' + stage.label
       : 'جدول-مخيم-تراؤف-الشتوي') + '.pdf';
@@ -981,6 +1084,7 @@ export function createCamp(React, useOps, api) {
         btn('جدولي الخاص', () => setTab('mine'), tab === 'mine'),
         btn('الجدول العام', () => setTab('general'), tab === 'general'),
         btn('مهام الموظفين', () => setTab('tasks'), tab === 'tasks'),
+        btn('🧑‍🎓 الطلاب المساعدون', () => setTab('helpers'), tab === 'helpers'),
         CAMP_STAGES.map((x) => btn(x.icon + ' ' + x.label,
           () => setTab('stage:' + x.id), tab === 'stage:' + x.id)),
         manager && h('select', {
@@ -1027,7 +1131,8 @@ export function createCamp(React, useOps, api) {
           if (!r?.ok) { setLinkError(r?.error || 'تعذر التصدير.'); return; }
           const blob = new Blob([JSON.stringify(
             {...r.export, camp: {title: CAMP.title, date: CAMP.date,
-              periods: CAMP.periods, times: CAMP.times, staff: CAMP.staff}},
+              periods: CAMP.periods, times: CAMP.times, staff: CAMP.staff,
+              helpers: CAMP_HELPERS}},
             null, 2)], {type: 'application/json'});
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
@@ -1081,7 +1186,8 @@ export function createCamp(React, useOps, api) {
         query.trim().length >= 2 && searchCamp(query, links, generalGrid)
           .map((r, i) => h('button', {key: i, type: 'button',
             onClick: () => {
-              if (r.emp) { setPickedId(r.emp); setTab(manager ? 'person' : 'mine'); }
+              if (r.helpers && !manager) setTab('helpers');
+              else if (r.emp) { setPickedId(r.emp); setTab(manager ? 'person' : 'mine'); }
               else {
                 setTab('general'); setHighlight(r.key || '');
                 setTimeout(() => document.getElementById('camp-cell-' + r.key)
