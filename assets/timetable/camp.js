@@ -1,5 +1,6 @@
-import {CAMP} from './campData.js?v=2026.12.23-12';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-12';
+import {CAMP} from './campData.js?v=2026.12.23-13';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-13';
+import {waMeLink} from './opsPlusLogic.js?v=2026.12.23-13';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -71,10 +72,10 @@ const ALL_DAY = ['2:00 م', '7:30 م'];
 // general sheet, skipping anything the person's own tasks already cover
 // (same time slot, or same activity title). All-day rows (مسؤول صف/مرحلة،
 // فريق العمل) only fill in for people with a sparse personal schedule.
-export function linkedRows(name, baseRows = []) {
+export function linkedRows(name, baseRows = [], general = CAMP.general) {
   const keys = nameKeys(name);
   if (!keys.length) return [];
-  const cells = placedCells(CAMP.general);
+  const cells = placedCells(general);
   const at = (row, col) => cells.find((c) => c.row === row && c.col === col)?.v || '';
   const sparse = baseRows.length < 5;
   const covered = (from, to, title) => baseRows.some((r) =>
@@ -151,7 +152,7 @@ export function campPersonFor(employeeId, employeeName) {
 }
 
 // Personal rows in مبارك-page shape: من | إلى | المهمة | المكان | المطلوب منك
-export function personalRows(person) {
+export function personalRows(person, general = CAMP.general) {
   if (!person) return [];
   let base;
   if (person.emp === 'EMP-01') {
@@ -166,15 +167,15 @@ export function personalRows(person) {
       return [from, to, task || t.period, place, text.replace(/\n/g, ' — ')];
     });
   }
-  return [...base, ...linkedRows(person.name, base)];
+  return [...base, ...linkedRows(person.name, base, general)];
 }
 
 // Faisal 2026-12-23: a supervisor's reference is his stage manager
 // (مسؤول المرحلة), not the event manager. Stage managers are read from
 // the general sheet itself (col 3): elementary rows 5-10, middle 11-13,
 // secondary 14-17. Unknown stage keeps مسؤول الفعالية.
-export function stageManagers() {
-  const cells = placedCells(CAMP.general);
+export function stageManagers(general = CAMP.general) {
+  const cells = placedCells(general);
   const at = (row, col) => cells.find((c) => c.row === row && c.col === col)?.v || '';
   return [
     {label: 'الابتدائي', rows: [5, 10], name: at(5, 3)},
@@ -182,15 +183,15 @@ export function stageManagers() {
     {label: 'الثانوي', rows: [14, 17], name: at(14, 3)},
   ].filter((x) => x.name);
 }
-export function referenceLine(person) {
+export function referenceLine(person, general = CAMP.general) {
   if (!person) return '';
   if (/^مسؤول المرحلة:/.test(person.stage || ''))
     return 'مرجعيتك: ' + person.stage;
-  const stages = stageManagers();
+  const stages = stageManagers(general);
   const keys = nameKeys(person.name);
   const own = stages.find((x) => mentionsName(x.name, keys));
   if (own) return `أنت مسؤول المرحلة (${own.label}) — مرجعية مشرفي ${own.label}`;
-  const cells = placedCells(CAMP.general);
+  const cells = placedCells(general);
   const mine = stages.filter((stage) =>
     cells.some((c) => c.row >= stage.rows[0] && c.row <= stage.rows[1] &&
       c.col >= 2 && mentionsName(c.v, keys)) ||
@@ -204,18 +205,18 @@ export function referenceLine(person) {
   return person.stage || '';
 }
 
-export function personalGrid(person) {
+export function personalGrid(person, general = CAMP.general) {
   const bus = (person?.tasks?.at(-1)?.text || '').match(/رقم\s*\d+/)?.[0];
   const head = [
     [{v: 'مهامي في المخيم', bg: NAVY, fg: YELLOW, b: true, s: 32, span: [1, 5]}],
     [{v: person?.name || '', bg: YELLOW, fg: NAVY, b: true, s: 22, span: [1, 5]}],
     [{v: `${person?.main || ''}${bus ? '   |   مسؤول الحافلة ' + bus : ''}   |   ${CAMP.date}`,
       bg: CREAM, fg: NAVY, b: true, s: 14, span: [1, 5]}],
-    [{v: referenceLine(person), bg: SKY, fg: NAVY, b: true, s: 13, span: [1, 5]}],
+    [{v: referenceLine(person, general), bg: SKY, fg: NAVY, b: true, s: 13, span: [1, 5]}],
     ['من', 'إلى', 'المهمة', 'المكان', 'المطلوب منك'].map((v) =>
       ({v, bg: NAVY, fg: '#FFFFFF', b: true, s: 14})),
   ];
-  const body = personalRows(person).map((r) => r.map((v, i) => ({
+  const body = personalRows(person, general).map((r) => r.map((v, i) => ({
     v, bg: i < 2 ? SAND : (i === 4 ? '#FFFFFF' : SKY), fg: NAVY,
     b: i < 4, s: i === 4 ? 12 : 14,
   })));
@@ -321,7 +322,8 @@ function printGrids(grids, title) {
   win.opener = null;
   win.document.write(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">` +
     `<title>${esc(title)}</title><style>${PRINT_CSS}` +
-    `</style></head><body>${grids.map(gridPrintHtml).join('')}</body></html>`);
+    `</style></head><body>${grids.map((g) =>
+      `<div style="break-after:page">${gridPrintHtml(g)}</div>`).join('')}</body></html>`);
   win.document.close();
   setTimeout(() => { win.focus(); win.print(); }, 350);
 }
@@ -474,6 +476,93 @@ export function gridWithStudents(grid, links = []) {
   })};
 }
 
+// ---- Camp improvements (Faisal 2026-12-23 «نفذ الجميع») -------------------
+// Manager edits stored server-side override bundled sheet cells (general /
+// مهام الموظفين), keyed by placed row:col.
+export function applyOverrides(grid, cells = {}) {
+  if (!cells || !Object.keys(cells).length) return grid;
+  const placed = placedCells(grid);
+  const colsByRow = new Map();
+  for (const c of placed) {
+    if (!colsByRow.has(c.row)) colsByRow.set(c.row, []);
+    colsByRow.get(c.row).push(c.col);
+  }
+  return {...grid, rows: grid.rows.map((r, ri) => ({...r,
+    cells: r.cells.map((c, i) => {
+      const key = ri + ':' + (colsByRow.get(ri)?.[i] ?? i);
+      return key in cells ? {...c, v: cells[key]} : c;
+    })}))};
+}
+// «الآن / التالي»: current + next row of a personal schedule by clock.
+export function parseClock(t) {
+  const m = String(t || '').match(/(\d{1,2}):(\d{2})\s*(ص|م)?/);
+  if (!m) return null;
+  let h = Number(m[1]);
+  if (m[3] === 'م' && h < 12) h += 12;
+  if (m[3] === 'ص' && h === 12) h = 0;
+  if (!m[3] && h < 8) h += 12; // camp runs 2:00م–7:30م, bare hours are PM
+  return h * 60 + Number(m[2]);
+}
+export function nowNext(rows, nowMinutes) {
+  const timed = rows.map((r) => ({row: r, from: parseClock(r[0]),
+    to: parseClock(r[1])})).filter((x) => x.from !== null && x.to !== null)
+    .sort((a, b) => a.from - b.from);
+  const current = timed.find((x) => nowMinutes >= x.from && nowMinutes < x.to) || null;
+  const next = timed.find((x) => x.from > nowMinutes) || null;
+  return {current: current?.row || null, next: next?.row || null};
+}
+// Search students / activities / places across the camp sheets + links.
+export function searchCamp(query, links = [], general = CAMP.general) {
+  const q = normName(query);
+  if (q.length < 2) return [];
+  const out = [];
+  for (const l of links)
+    if (normName(l.studentName).includes(q))
+      out.push({kind: 'طالب', label: '🎓 ' + l.studentName,
+        detail: l.activityTitle, key: l.activityKey});
+  for (const c of placedCells(general)) {
+    const v = String(c.v || '').trim();
+    if (v && normName(v).includes(q))
+      out.push({kind: 'الجدول العام', label: v.split('\n')[0].slice(0, 90),
+        detail: v.replace(/\n+/g, ' — ').slice(0, 160),
+        key: c.row + ':' + c.col});
+  }
+  for (const s of CAMP.staff)
+    if (normName(s.name).includes(q) || normName(s.main).includes(q))
+      out.push({kind: 'موظف', label: s.name, detail: s.main, emp: s.emp});
+  return out.slice(0, 30);
+}
+// Absence cover: staff with no personal task overlapping the period.
+export function coverSuggestions(absentId, periodIndex, general = CAMP.general) {
+  const [from, to] = splitTime(CAMP.times[periodIndex] || '');
+  const f = parseClock(from), t = parseClock(to);
+  if (f === null || t === null) return [];
+  return CAMP.staff.filter((s) => s.emp && s.emp !== absentId &&
+    !CAMP_ON_LEAVE.includes(s.emp)).filter((s) =>
+    !personalRows(s, general).some((r) => {
+      const rf = parseClock(r[0]), rt = parseClock(r[1]);
+      return rf !== null && rt !== null && rf < t && f < rt &&
+        !(rf <= parseClock(ALL_DAY[0]) && rt >= parseClock(ALL_DAY[1]));
+    })).map((s) => ({emp: s.emp, name: s.name, main: s.main}));
+}
+export function attendanceCounts(links = []) {
+  const counts = {};
+  for (const l of links) {
+    counts[l.activityKey] ||= {registered: 0, present: 0};
+    counts[l.activityKey].registered++;
+    if (l.present) counts[l.activityKey].present++;
+  }
+  return counts;
+}
+export function campWhatsappText(person, general = CAMP.general) {
+  const rows = personalRows(person, general);
+  return [`*مخيم تراؤف الشتوي — ${CAMP.date}*`,
+    `جدولك يا ${person.name} (${person.main}):`,
+    ...rows.map((r) => `• ${r[0]}–${r[1]}: ${r[2]}${r[3] ? ' — ' + r[3] : ''}`),
+    'المنصة: https://81fr.github.io/manafeth-ops/'].join('\n');
+}
+export {waMeLink};
+
 // Camp is a real section inside the platform (Faisal 2026-12-23: no popup):
 // the sidebar item navigates to it like every other section, and the table
 // is scaled down to fit the screen width whole — like zooming the page out —
@@ -508,17 +597,55 @@ export function createCamp(React, useOps, api) {
     const [boxW, setBoxW] = React.useState(0);
     const [tableH, setTableH] = React.useState(0);
     const [headH, setHeadH] = React.useState({}); // first header row height per grid
+    const [overrides, setOverrides] = React.useState({});
+    const [notes, setNotes] = React.useState([]);
+    const [covers, setCovers] = React.useState([]);
+    const [views, setViews] = React.useState([]);
+    const [phones, setPhones] = React.useState({});
+    const [offline, setOffline] = React.useState(false);
+    const [editMode, setEditMode] = React.useState(false);
+    const [query, setQuery] = React.useState('');
+    const [highlight, setHighlight] = React.useState('');
+    const [noteText, setNoteText] = React.useState('');
+    const [noteStage, setNoteStage] = React.useState('');
+    const [absentId, setAbsentId] = React.useState('');
+    const [coverPeriod, setCoverPeriod] = React.useState(0);
+    const [nowMin, setNowMin] = React.useState(() => {
+      const d = new Date(); return d.getHours() * 60 + d.getMinutes(); });
     const boxRef = React.useRef(null);
     const tableRef = React.useRef(null);
     const pinch = React.useRef(null);
 
     React.useEffect(() => {
-      if (!api?.request) return;
+      const t = setInterval(() => {
+        const d = new Date(); setNowMin(d.getHours() * 60 + d.getMinutes());
+      }, 60000);
+      // Offline: network-first service worker caches the platform shell +
+      // camp modules; camp data snapshot below covers links/notes/covers.
+      try { navigator.serviceWorker?.register('./sw.js').catch(() => {}); }
+      catch {}
+      if (!api?.request) return () => clearInterval(t);
       let live = true;
-      api.request('/api/camp/student-links')
-        .then((r) => { if (live && r?.ok) setLinks(r.links || []); })
-        .catch(() => {});
-      return () => { live = false; };
+      api.request('/api/camp/view', {}).catch(() => {});
+      api.request('/api/camp/bootstrap').then((r) => {
+        if (!live || !r?.ok) return;
+        setLinks(r.links || []); setOverrides(r.overrides || {});
+        setNotes(r.notes || []); setCovers(r.covers || []);
+        setViews(r.views || []); setPhones(r.phones || {});
+        try { localStorage.setItem('camp-offline-v1', JSON.stringify(
+          {links: r.links, overrides: r.overrides, notes: r.notes,
+           covers: r.covers, at: Date.now()})); } catch {}
+      }).catch(() => {
+        try {
+          const snap = JSON.parse(localStorage.getItem('camp-offline-v1') || 'null');
+          if (live && snap) {
+            setLinks(snap.links || []); setOverrides(snap.overrides || {});
+            setNotes(snap.notes || []); setCovers(snap.covers || []);
+            setOffline(true);
+          }
+        } catch {}
+      });
+      return () => { live = false; clearInterval(t); };
     }, []);
     React.useEffect(() => { setZoom(null); }, [tab, pickedId]);
     React.useEffect(() => {
@@ -576,6 +703,31 @@ export function createCamp(React, useOps, api) {
       } catch { setLinkError('تعذر حذف الربط.'); }
       finally { setBusy(false); }
     };
+    const togglePresent = async (link) => {
+      setBusy(true); setLinkError('');
+      try {
+        const r = await api.request('/api/camp/attendance',
+          {id: link.id, present: !link.present});
+        if (r?.ok) setLinks((prev) => prev.map((x) =>
+          x.id === link.id ? {...x, present: r.present} : x));
+        else setLinkError(r?.error || 'تعذر التحضير.');
+      } catch { setLinkError('تعذر التحضير.'); }
+      finally { setBusy(false); }
+    };
+    const editCell = async (sheet, key, current) => {
+      const value = window.prompt('عدّل نص الخلية (يُحفظ بالمنصة ويطغى على الملف):',
+        String(current ?? ''));
+      if (value === null || value === String(current ?? '')) return;
+      const next = {...overrides,
+        [sheet]: {...(overrides[sheet] || {}), [key]: value}};
+      setBusy(true); setLinkError('');
+      try {
+        const r = await api.request('/api/camp/overrides', {overrides: next});
+        if (r?.ok) setOverrides(r.overrides || next);
+        else setLinkError(r?.error || 'تعذر حفظ التعديل.');
+      } catch { setLinkError('تعذر حفظ التعديل.'); }
+      finally { setBusy(false); }
+    };
     const employees = (state?.employees || [])
       .filter((e) => e?.id && !e.isExcluded && e.isActive !== false)
       .slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
@@ -586,12 +738,14 @@ export function createCamp(React, useOps, api) {
     const viewedId = picked ? picked.id : currentUser?.employeeId;
     const onLeave = isOnCampLeave(viewedId, viewed);
     const person = campPersonFor(viewedId, viewed?.name || currentUser?.name);
+    const generalGrid = applyOverrides(CAMP.general, overrides.general);
+    const tasksGrid = applyOverrides(CAMP.sheets['مهام الموظفين'], overrides.tasks);
     const personal = tab === 'mine' || tab === 'person';
     const stage = CAMP_STAGES.find((x) => tab === 'stage:' + x.id);
     const grids = personal
-      ? (person ? [personalGrid(person)] : [])
-      : tab === 'general' ? [gridWithStudents(CAMP.general, links)]
-      : tab === 'tasks' ? [CAMP.sheets['مهام الموظفين']]
+      ? (person ? [personalGrid(person, generalGrid)] : [])
+      : tab === 'general' ? [gridWithStudents(generalGrid, links)]
+      : tab === 'tasks' ? [tasksGrid]
       : stage ? stageGrids(stage.id) : [];
     const grid = grids[0] || CAMP.general;
     const title = personal
@@ -609,12 +763,20 @@ export function createCamp(React, useOps, api) {
     const scale = zoom ?? fit;
     const setScale = (v) => setZoom(Math.min(2, Math.max(fit, v)));
 
-    const placed = tab === 'general' ? placedCells(CAMP.general) : [];
+    const placed = tab === 'general' ? placedCells(generalGrid)
+      : tab === 'tasks' ? placedCells(tasksGrid) : [];
     const cell = (c, i, ri, col, stickyTop) => {
       const key = tab === 'general' ? activityKey(ri, col, c.v) : null;
       const linked = key ? (linksByKey.get(key) || []) : [];
+      const cellKey = ri + ':' + col;
+      const counts = key ? attendanceCounts(links)[key] : null;
       return h(stickyTop === undefined ? 'td' : 'th', {
         key: i, rowSpan: c.span?.[0], colSpan: c.span?.[1],
+        id: 'camp-cell-' + cellKey,
+        onClick: editMode && manager && (tab === 'general' || tab === 'tasks')
+          ? () => editCell(tab === 'general' ? 'general' : 'tasks', cellKey, c.v)
+          : undefined,
+        title: editMode && manager ? 'اضغط للتعديل' : undefined,
         className: stickyTop === undefined ? undefined : 'camp-sticky-head',
         scope: stickyTop === undefined ? undefined : 'col',
         style: {background: c.bg || '#fff', color: c.fg || NAVY,
@@ -623,19 +785,33 @@ export function createCamp(React, useOps, api) {
           verticalAlign: 'middle', whiteSpace: 'pre-line', fontFamily: FONT,
           ...(stickyTop === undefined ? {}
             : {position: 'sticky', top: stickyTop, zIndex: 4,
-               boxShadow: '0 2px 0 #b9c6cb'})},
+               boxShadow: '0 2px 0 #b9c6cb'}),
+          ...(highlight === cellKey && tab === 'general'
+            ? {outline: '4px solid #e8590c', outlineOffset: -4} : {}),
+          ...(editMode && manager && (tab === 'general' || tab === 'tasks')
+            ? {cursor: 'pointer', outline: '1.5px dashed #e8590c', outlineOffset: -2} : {})},
       }, String(c.v ?? ''),
         linked.length > 0 && h('div', {style: {marginTop: 6, display: 'flex',
           flexWrap: 'wrap', gap: 4, justifyContent: 'center'}},
           linked.map((l) => h('span', {key: l.id, title: 'أضافه ' + l.addedByName,
             style: {background: NAVY, color: '#fff', borderRadius: 999,
               padding: '2px 9px', fontSize: 12, fontWeight: 700}},
+            manager && h('button', {type: 'button', disabled: busy,
+              'aria-label': (l.present ? 'إلغاء تحضير ' : 'تحضير ') + l.studentName,
+              title: l.present ? 'حاضر — اضغط للإلغاء' : 'اضغط للتحضير',
+              onClick: () => togglePresent(l),
+              style: {background: l.present ? '#2f9e44' : 'rgba(255,255,255,0.25)',
+                border: 'none', color: '#fff', borderRadius: 999, cursor: 'pointer',
+                fontWeight: 900, padding: '0 6px', marginInlineEnd: 4}},
+              l.present ? '✓' : '○'),
             '🎓 ' + l.studentName,
             manager && h('button', {type: 'button', disabled: busy,
               'aria-label': 'حذف ربط ' + l.studentName,
               onClick: () => removeStudent(l),
               style: {background: 'none', border: 'none', color: YELLOW,
                 cursor: 'pointer', fontWeight: 900, padding: '0 2px'}}, '×')))),
+        counts && h('div', {style: {marginTop: 4, fontSize: 12, fontWeight: 800,
+          color: NAVY}}, `👥 حاضر ${counts.present} / مسجل ${counts.registered}`),
         key && manager && h('div', {style: {marginTop: 6}},
           h('button', {type: 'button', disabled: busy,
             onClick: () => { setAdding({key, title: activityTitle(c.v)});
@@ -647,7 +823,7 @@ export function createCamp(React, useOps, api) {
     };
     const renderGrid = (g, gi) => {
       const w = g.widths.reduce((a, b) => a + b, 0) * 7;
-      const src = tab === 'general' && gi === 0 ? CAMP.general : g;
+      const src = g;
       const head = campHeaderRows(src);
       return h('table', {
         key: gi, className: 'camp-table',
@@ -666,7 +842,7 @@ export function createCamp(React, useOps, api) {
                 setHeadH((prev) => ({...prev, [gi]: el.offsetHeight}));
             } : undefined},
             r.cells.map((c, i) => cell(c, i, ri,
-              tab === 'general' ? cols[i] : i, stickyTop)));
+              tab === 'general' || tab === 'tasks' ? cols[i] : i, stickyTop)));
         })));
     };
     // zoom (not transform: scale) so the sticky time/period header
@@ -723,7 +899,57 @@ export function createCamp(React, useOps, api) {
         btn('＋', () => setScale(scale * 1.25), false, 'تكبير الجدول'),
         btn('🖨️ طباعة', () => printGrids(grids, title)),
         btn('📄 PDF', act(() => deliverPdf(grids, file, false))),
-        btn('📤 مشاركة PDF', act(() => deliverPdf(grids, file, true)))),
+        btn('📤 مشاركة PDF', act(() => deliverPdf(grids, file, true))),
+        manager && btn('👀 من شيّك؟', () => setTab('views'), tab === 'views'),
+        manager && btn('🩹 تغطية غياب', () => setTab('cover'), tab === 'cover'),
+        manager && btn('📝 ملاحظات', () => setTab('notes'), tab === 'notes'),
+        manager && btn(editMode ? '✏️ إيقاف التعديل' : '✏️ تعديل البيانات',
+          () => setEditMode(!editMode), editMode),
+        manager && btn('🖨️ طباعة جداول الكل', () => printGrids(
+          employees.map((e) => campPersonFor(e.id, e.name)).filter(Boolean)
+            .map((pp) => personalGrid(pp, generalGrid)),
+          'جداول موظفي مخيم تراؤف الشتوي')),
+        manager && btn('📄 PDF جداول الكل', act(() => deliverPdf(
+          employees.map((e) => campPersonFor(e.id, e.name)).filter(Boolean)
+            .map((pp) => personalGrid(pp, generalGrid)),
+          'جداول-موظفي-المخيم.pdf', false))),
+        manager && personal && person && phones[viewedId] &&
+          h('a', {href: waMeLink(phones[viewedId],
+              campWhatsappText(person, generalGrid)),
+            target: '_blank', rel: 'noreferrer', className: 'camp-btn',
+            style: {minHeight: 44, padding: '8px 16px', borderRadius: 10,
+              border: '1.5px solid #128C4B', fontWeight: 800, fontFamily: FONT,
+              background: '#25D366', color: '#07351b', textDecoration: 'none',
+              display: 'inline-flex', alignItems: 'center'}},
+            '💬 إرسال جدوله واتساب')),
+      offline && h('p', {style: {background: '#fff3bf', borderRadius: 10,
+        padding: '8px 12px', color: NAVY, fontWeight: 700}},
+        '📴 أنت دون اتصال — يعرض آخر نسخة محفوظة من جداول المخيم على جهازك.'),
+      h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: 8,
+        alignItems: 'center', marginBottom: 12}},
+        h('input', {value: query, placeholder: '🔎 ابحث عن طالب أو فعالية أو مكان…',
+          'aria-label': 'بحث داخل المخيم',
+          onChange: (e) => setQuery(e.target.value),
+          style: {minHeight: 44, padding: '8px 12px', borderRadius: 10, fontSize: 16,
+            border: `1.5px solid ${NAVY}`, fontFamily: FONT, flex: '1 1 260px',
+            minWidth: 0}}),
+        query.trim().length >= 2 && searchCamp(query, links, generalGrid)
+          .map((r, i) => h('button', {key: i, type: 'button',
+            onClick: () => {
+              if (r.emp) { setPickedId(r.emp); setTab(manager ? 'person' : 'mine'); }
+              else {
+                setTab('general'); setHighlight(r.key || '');
+                setTimeout(() => document.getElementById('camp-cell-' + r.key)
+                  ?.scrollIntoView({block: 'center', inline: 'center'}), 80);
+              }
+            },
+            style: {border: `1.5px solid ${BLUE}`, background: SKY, color: NAVY,
+              borderRadius: 999, padding: '6px 12px', cursor: 'pointer',
+              fontWeight: 700, fontFamily: FONT}},
+            r.kind + ': ' + r.label)),
+        query.trim().length >= 2 &&
+          !searchCamp(query, links, generalGrid).length &&
+          h('span', {style: {color: NAVY, fontWeight: 700}}, 'ما لقينا نتيجة.')),
       adding && manager && h('div', {style: {display: 'flex', flexWrap: 'wrap',
         gap: 8, alignItems: 'center', background: SKY, borderRadius: 12,
         padding: 10, marginBottom: 12}},
@@ -742,7 +968,98 @@ export function createCamp(React, useOps, api) {
         btn('إلغاء', () => setAdding(null)),
         linkError && h('span', {style: {color: '#b00020', fontWeight: 700}}, linkError)),
       !adding && linkError && h('p', {style: {color: '#b00020', fontWeight: 700}}, linkError),
-      personal && onLeave
+      personal && person && (() => {
+        const nn = nowNext(personalRows(person, generalGrid), nowMin);
+        const fmt = (r, label) => r
+          ? `${label}: ${r[0]}–${r[1]} ${r[2]}${r[3] ? ' — 📍 ' + r[3] : ''}` : null;
+        const lines = [fmt(nn.current, '⏰ الآن'), fmt(nn.next, '⏭️ التالي')]
+          .filter(Boolean);
+        return lines.length ? h('div', {style: {background: NAVY, color: '#fff',
+          borderRadius: 12, padding: '10px 14px', marginBottom: 12,
+          fontWeight: 800, display: 'flex', flexWrap: 'wrap', gap: 16}},
+          lines.map((l, i) => h('span', {key: i,
+            style: i === 0 && nn.current ? {color: YELLOW} : {}}, l))) : null;
+      })(),
+      tab === 'views' && manager ? h('div', null,
+        h('h3', {style: {color: NAVY}}, '👀 من فتح قسم المخيم وشيّك جدوله؟'),
+        h('p', {style: {fontWeight: 800, color: '#2f9e44'}},
+          'شيّكوا (', views.length, '): ',
+          views.map((v) => v.employeeName).join('، ') || 'لا أحد بعد'),
+        h('p', {style: {fontWeight: 800, color: '#b00020'}},
+          'ما فتحوا بعد (',
+          employees.filter((e) => !views.some((v) => v.employeeId === e.id)).length,
+          '): ',
+          employees.filter((e) => !views.some((v) => v.employeeId === e.id))
+            .map((e) => e.name).join('، ') || 'الكل شيّك 🎉'))
+      : tab === 'cover' && manager ? h('div', null,
+        h('h3', {style: {color: NAVY}}, '🩹 تغطية غياب بالمخيم'),
+        h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: 8,
+          alignItems: 'center', marginBottom: 10}},
+          h('select', {'aria-label': 'الغائب', value: absentId,
+            onChange: (e) => setAbsentId(e.target.value),
+            style: {minHeight: 44, borderRadius: 10, fontSize: 16, fontFamily: FONT,
+              border: `1.5px solid ${NAVY}`, fontWeight: 800}},
+            h('option', {value: ''}, 'اختر الغائب…'),
+            employees.map((e) => h('option', {key: e.id, value: e.id}, e.name))),
+          h('select', {'aria-label': 'الفترة', value: coverPeriod,
+            onChange: (e) => setCoverPeriod(Number(e.target.value)),
+            style: {minHeight: 44, borderRadius: 10, fontSize: 16, fontFamily: FONT,
+              border: `1.5px solid ${NAVY}`, fontWeight: 800}},
+            CAMP.periods.map((pp, i) => h('option', {key: i, value: i},
+              pp + ' (' + CAMP.times[i] + ')')))),
+        absentId && h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: 8}},
+          coverSuggestions(absentId, coverPeriod, generalGrid).length
+            ? coverSuggestions(absentId, coverPeriod, generalGrid).map((c) =>
+                btn('بديل: ' + c.name, act(async () => {
+                  const r = await api.request('/api/camp/covers', {
+                    absentId, coverId: c.emp,
+                    period: CAMP.periods[coverPeriod] + ' (' + CAMP.times[coverPeriod] + ')'});
+                  if (r?.ok) setCovers((prev) => [...prev, r.cover]);
+                  else setLinkError(r?.error || 'تعذرت التغطية.');
+                })))
+            : h('span', {style: {fontWeight: 700, color: NAVY}},
+                'ما فيه فاضٍ بهذه الفترة — الكل مشغول.')),
+        covers.map((c) => h('p', {key: c.id, style: {fontWeight: 700, color: NAVY}},
+          `🩹 ${c.absentName} ← بديله ${c.coverName} — ${c.period} `,
+          btn('حذف', act(async () => {
+            const r = await api.request('/api/camp/covers/delete', {id: c.id});
+            if (r?.ok) setCovers((prev) => prev.filter((x) => x.id !== c.id));
+          })))))
+      : tab === 'notes' && manager ? h('div', null,
+        h('h3', {style: {color: NAVY}}, '📝 ملاحظات وحوادث المخيم'),
+        h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: 8,
+          alignItems: 'center', marginBottom: 10}},
+          h('input', {value: noteText, placeholder: 'اكتب ملاحظة أو حادثة…',
+            'aria-label': 'نص الملاحظة',
+            onChange: (e) => setNoteText(e.target.value),
+            style: {minHeight: 44, padding: '8px 12px', borderRadius: 10,
+              fontSize: 16, border: `1.5px solid ${NAVY}`, fontFamily: FONT,
+              flex: '1 1 260px', minWidth: 0}}),
+          h('select', {'aria-label': 'المرحلة', value: noteStage,
+            onChange: (e) => setNoteStage(e.target.value),
+            style: {minHeight: 44, borderRadius: 10, fontSize: 16, fontFamily: FONT,
+              border: `1.5px solid ${NAVY}`, fontWeight: 800}},
+            h('option', {value: ''}, 'كل المخيم'),
+            CAMP_STAGES.map((x) => h('option', {key: x.id, value: x.label}, x.label))),
+          btn('إضافة ملاحظة', act(async () => {
+            const r = await api.request('/api/camp/notes',
+              {body: noteText, stage: noteStage});
+            if (r?.ok) { setNotes((prev) => [r.note, ...prev]); setNoteText(''); }
+            else setLinkError(r?.error || 'تعذرت الإضافة.');
+          }), true)),
+        notes.length ? notes.map((n) => h('p', {key: n.id,
+          style: {background: CREAM, borderRadius: 10, padding: '8px 12px',
+            color: NAVY, fontWeight: 700}},
+          '📝 ', n.body,
+          h('small', {style: {display: 'block', fontWeight: 400}},
+            (n.stage ? n.stage + ' — ' : '') + n.createdByName + ' — ' +
+            new Date(n.createdAt).toLocaleString('ar-SA')),
+          btn('حذف', act(async () => {
+            const r = await api.request('/api/camp/notes/delete', {id: n.id});
+            if (r?.ok) setNotes((prev) => prev.filter((x) => x.id !== n.id));
+          }))))
+          : h('p', {style: {color: NAVY, fontWeight: 700}}, 'لا ملاحظات بعد.'))
+      : personal && onLeave
         ? h('p', {style: {textAlign: 'center', padding: 28, color: NAVY, fontWeight: 700}},
             `🌴 ${viewed?.name || ''} في إجازة، فما عنده مهام في مخيم تراؤف الشتوي.`)
         : personal && !person
