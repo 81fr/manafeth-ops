@@ -1,6 +1,6 @@
-import {CAMP} from './campData.js?v=2026.12.23-15';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-15';
-import {waMeLink} from './opsPlusLogic.js?v=2026.12.23-15';
+import {CAMP} from './campData.js?v=2026.12.23-16';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-16';
+import {waMeLink} from './opsPlusLogic.js?v=2026.12.23-16';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -66,7 +66,7 @@ function placedCells(grid) {
   return placed;
 }
 const splitTime = (t) => String(t || '').split('–').map((x) => x.trim());
-const ALL_DAY = ['2:00 م', '7:30 م'];
+const ALL_DAY = ['3:15 م', '8:30 م'];
 
 // Rows [من, إلى, المهمة/الفعالية, المكان, المطلوب] tied to this name in the
 // general sheet, skipping anything the person's own tasks already cover
@@ -129,7 +129,7 @@ export function linkedRows(name, baseRows = [], general = CAMP.general) {
     if (periodHit >= 0) [from, to] = splitTime(CAMP.times[periodHit]);
     else if (/الاستقبال/.test(activity)) [from, to] = splitTime(CAMP.times[0]);
     else if (/المغادرة/.test(activity)) [from, to] = splitTime(CAMP.times[8]);
-    else if (/وجبة/.test(activity)) [from, to] = splitTime(CAMP.times[6]);
+    else if (/وجبة|تكريم/.test(activity)) [from, to] = splitTime(CAMP.times[7]);
     push([from, to, title, place,
       `مرتبط باسمك في الجدول العام — المسؤول: ${who.replace(/\n+/g, ' — ')}`]);
   }
@@ -234,7 +234,7 @@ export function personalRows(person, general = CAMP.general) {
   if (!person) return [];
   let base;
   if (person.emp === 'EMP-01') {
-    base = CAMP.mubarak.rows.slice(5, 15).map((r) =>
+    base = CAMP.mubarak.rows.slice(5, 14).map((r) =>
       r.cells.map((c) => String(c.v ?? '')));
   } else {
     base = (person.tasks || []).filter((t) => t.text).map((t) => {
@@ -591,7 +591,7 @@ export function parseClock(t) {
   let h = Number(m[1]);
   if (m[3] === 'م' && h < 12) h += 12;
   if (m[3] === 'ص' && h === 12) h = 0;
-  if (!m[3] && h < 8) h += 12; // camp runs 2:00م–7:30م, bare hours are PM
+  if (!m[3] && h <= 8) h += 12; // camp runs 3:15م–8:30م, bare hours are PM
   return h * 60 + Number(m[2]);
 }
 export function nowNext(rows, nowMinutes) {
@@ -663,8 +663,8 @@ export function campWhatsappText(person, general = CAMP.general) {
 }
 
 // ---- Camp extra improvements (Faisal 2026-12-23 round 2) -----------------
-export const CAMP_GATHER_AT = '2026-12-24T19:00:00+03:00';
-export const CAMP_DEPART_AT = '2026-12-24T19:30:00+03:00';
+export const CAMP_GATHER_AT = '2026-12-24T20:00:00+03:00';
+export const CAMP_DEPART_AT = '2026-12-24T20:30:00+03:00';
 export function countdownParts(targetIso, nowMs) {
   const diff = new Date(targetIso).getTime() - nowMs;
   if (diff <= 0) return {done: true, text: 'حان الوقت'};
@@ -1171,9 +1171,9 @@ export function createCamp(React, useOps, api) {
       h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: 16,
         background: SKY, color: NAVY, borderRadius: 12, padding: '10px 14px',
         marginBottom: 12, fontWeight: 900}},
-        h('span', null, '🚌 التجمع للحافلات (7:00 م): ',
+        h('span', null, '🚌 التجمع للحافلات (8:00 م): ',
           countdownParts(CAMP_GATHER_AT, Date.now()).text),
-        h('span', null, '🏁 المغادرة (7:30 م): ',
+        h('span', null, '🏁 المغادرة (8:30 م): ',
           countdownParts(CAMP_DEPART_AT, Date.now()).text)),
       h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: 8,
         alignItems: 'center', marginBottom: 12}},
