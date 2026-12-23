@@ -1,5 +1,5 @@
-import {CAMP} from './campData.js?v=2026.12.23-6';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-6';
+import {CAMP} from './campData.js?v=2026.12.23-7';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-7';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -355,6 +355,10 @@ export function createCamp(React, useOps, api) {
     const [suggestions, setSuggestions] = React.useState([]);
     const [linkError, setLinkError] = React.useState('');
     const dialog = React.useRef(null);
+    const tableWrap = React.useRef(null);
+    // Each tab starts at the table's first columns (RTL scroll resets).
+    React.useEffect(() => { if (tableWrap.current) tableWrap.current.scrollLeft = 0; },
+      [tab, pickedId, open]);
     // Native <dialog> (top layer): the camp button lives in the sidebar,
     // whose mobile transform would otherwise become the containing block
     // for a position:fixed overlay and squeeze/shift it on phones.
@@ -460,8 +464,9 @@ export function createCamp(React, useOps, api) {
               fontWeight: 800, fontFamily: FONT, fontSize: 12}},
             '＋ إضافة طالب')));
     };
-    const table = h('div', {className: 'camp-tablewrap'},
-      h('table', {style: {borderCollapse: 'collapse', width: '100%', minWidth: personal ? 720 : 1280}},
+    const table = h('div', {className: 'camp-tablewrap', ref: tableWrap},
+      h('table', {className: personal ? 'camp-table camp-personal' : 'camp-table',
+        style: {borderCollapse: 'collapse', width: '100%', minWidth: personal ? 720 : 1280}},
         h('colgroup', null, grid.widths.map((w, i) =>
           h('col', {key: i, style: {width: w * 7}}))),
         h('tbody', null, (personal ? grid : CAMP.general).rows.map((r, ri) => {
@@ -554,7 +559,7 @@ export function createCamp(React, useOps, api) {
               ? h('p', {style: {textAlign: 'center', padding: 28, color: NAVY, fontWeight: 700}},
                   'بحثنا بالاسم في جدول المخيم العام وفريق العمل وما لقينا فعالية مرتبطة، شوف «الجدول العام» لكل الفعاليات.')
               : h(React.Fragment, null,
-                  h('p', {className: 'camp-hint'},
+                  !personal && h('p', {className: 'camp-hint'},
                     '↔️ مرّر الجدول يمينًا ويسارًا لعرض كل الأعمدة'),
                   table))));
   };
