@@ -64,3 +64,15 @@ test('full personal schedules are not duplicated by linked activities', () => {
   assert.equal(youssef.length, 9);
   assert.equal(new Set(youssef.map((r) => r.join('|'))).size, 9);
 });
+
+test('camp manager picker and leave notice are identity-scoped', async () => {
+  const {isCampManager, isOnCampLeave, CAMP_MANAGERS} =
+    await import('../src/timetable/camp.js');
+  assert.deepEqual(CAMP_MANAGERS, ['EMP-37', 'EMP-38', 'EMP-00']);
+  assert.equal(isCampManager('EMP-37'), true);
+  assert.equal(isCampManager('EMP-01'), false);
+  assert.equal(isCampManager(undefined), false);
+  assert.equal(isOnCampLeave('EMP-26'), true);
+  assert.equal(isOnCampLeave('EMP-01', {onLeave: true}), true);
+  assert.equal(isOnCampLeave('EMP-01', {}), false);
+});

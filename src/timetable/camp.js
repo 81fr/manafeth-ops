@@ -1,5 +1,5 @@
-import {CAMP} from './campData.js?v=2026.12.23-3';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-3';
+import {CAMP} from './campData.js?v=2026.12.23-4';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-4';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -8,6 +8,16 @@ import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-3';
 export function campForEmployee(employeeId) {
   return CAMP.staff.find((s) => s.emp && s.emp === employeeId) || null;
 }
+
+// Faisal 2026-12-23: Abdulrazzaq (EMP-37, club manager) sees the full general
+// schedule by default and may pick any employee to view his personal camp
+// schedule. Same for Faisal himself (EMP-38) and the system admin (EMP-00);
+// nobody else gets the picker. Abdullah Habbas (EMP-26) is on leave.
+export const CAMP_MANAGERS = ['EMP-37', 'EMP-38', 'EMP-00'];
+export const CAMP_ON_LEAVE = ['EMP-26'];
+export const isCampManager = (employeeId) => CAMP_MANAGERS.includes(employeeId);
+export const isOnCampLeave = (employeeId, record) =>
+  CAMP_ON_LEAVE.includes(employeeId) || record?.onLeave === true;
 
 const NAVY = '#12343D', YELLOW = '#FDF384', CREAM = '#F7F5E9', SKY = '#CBE8F8',
   BLUE = '#59B6E7', SAND = '#EAE7D6', FONT = "'IBM Plex Sans Arabic','Tajawal',sans-serif";
@@ -293,17 +303,27 @@ export function createCamp(React, useOps) {
   const h = React.createElement;
   return function CampNavButton() {
     const {state, currentUser} = useOps();
+    const manager = isCampManager(currentUser?.employeeId);
     const [open, setOpen] = React.useState(false);
     const [tab, setTab] = React.useState('mine');
+    const [pickedId, setPickedId] = React.useState('');
     const [busy, setBusy] = React.useState(false);
-    const me = (state?.employees || [])
-      .find((e) => e.id === currentUser?.employeeId);
-    const person = campPersonFor(currentUser?.employeeId,
-      me?.name || currentUser?.name);
-    const grid = tab === 'mine' && person ? personalGrid(person) : CAMP.general;
-    const title = tab === 'mine'
-      ? `مهامي في المخيم — ${person?.name || ''}` : 'جدول فعاليات مخيم تراؤف الشتوي';
-    const file = (tab === 'mine' ? 'مهامي-في-المخيم' : 'جدول-مخيم-تراؤف-الشتوي') + '.pdf';
+    const employees = (state?.employees || [])
+      .filter((e) => e?.id && !e.isExcluded && e.isActive !== false)
+      .slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
+    const me = employees.find((e) => e.id === currentUser?.employeeId);
+    const picked = manager && tab === 'person'
+      ? employees.find((e) => e.id === pickedId) : null;
+    const viewed = picked || me;
+    const viewedId = picked ? picked.id : currentUser?.employeeId;
+    const onLeave = isOnCampLeave(viewedId, viewed);
+    const person = campPersonFor(viewedId, viewed?.name || currentUser?.name);
+    const personal = tab !== 'general';
+    const grid = personal && person ? personalGrid(person) : CAMP.general;
+    const title = personal
+      ? `مهام المخيم — ${person?.name || viewed?.name || ''}`
+      : 'جدول فعاليات مخيم تراؤف الشتوي';
+    const file = (personal ? 'مهام-المخيم' : 'جدول-مخيم-تراؤف-الشتوي') + '.pdf';
 
     const cell = (c, i) => h('td', {
       key: i, rowSpan: c.span?.[0], colSpan: c.span?.[1],
@@ -313,7 +333,7 @@ export function createCamp(React, useOps) {
         verticalAlign: 'middle', whiteSpace: 'pre-line', fontFamily: FONT},
     }, String(c.v ?? ''));
     const table = h('div', {style: {overflowX: 'auto'}},
-      h('table', {style: {borderCollapse: 'collapse', width: '100%', minWidth: tab === 'mine' ? 720 : 1280}},
+      h('table', {style: {borderCollapse: 'collapse', width: '100%', minWidth: personal ? 720 : 1280}},
         h('colgroup', null, grid.widths.map((w, i) =>
           h('col', {key: i, style: {width: w * 7}}))),
         h('tbody', null, grid.rows.map((r, ri) =>
@@ -333,7 +353,7 @@ export function createCamp(React, useOps) {
       h('button', {
         type: 'button', className: 'nav-item',
         style: {border: `1.5px solid ${BLUE}`, background: 'rgba(89,182,231,0.14)', fontWeight: 800},
-        onClick: () => { setTab('mine'); setOpen(true); },
+        onClick: () => { setTab(manager ? 'general' : 'mine'); setOpen(true); },
       },
         h('span', {className: 'nav-icon-box'}, '🏕️'),
         h('span', null, 'مخيم تراؤف الشتوي'),
@@ -353,13 +373,29 @@ export function createCamp(React, useOps) {
               '🏕️ مخيم تراؤف الشتوي — ', CAMP.date),
             btn('جدولي الخاص', () => setTab('mine'), tab === 'mine'),
             btn('الجدول العام', () => setTab('general'), tab === 'general'),
+            manager && h('select', {
+              'aria-label': 'اختر موظفًا لعرض جدوله في المخيم',
+              value: tab === 'person' ? pickedId : '',
+              onChange: (e) => { setPickedId(e.target.value);
+                setTab(e.target.value ? 'person' : 'general'); },
+              style: {minHeight: 42, padding: '8px 12px', borderRadius: 10,
+                border: `1.5px solid ${NAVY}`, fontWeight: 800, fontFamily: FONT,
+                background: tab === 'person' ? NAVY : '#fff',
+                color: tab === 'person' ? YELLOW : NAVY, maxWidth: 260},
+            },
+              h('option', {value: ''}, '👤 جدول موظف…'),
+              employees.map((e) => h('option', {key: e.id, value: e.id},
+                e.name + (isOnCampLeave(e.id, e) ? ' (إجازة)' : '')))),
             btn('🖨️ طباعة', () => printGrid(grid, title)),
             btn('📄 PDF', act(() => deliverPdf(grid, file, false))),
             btn('📤 مشاركة PDF', act(() => deliverPdf(grid, file, true))),
             btn('إغلاق', () => setOpen(false))),
-          tab === 'mine' && !person
+          personal && onLeave
             ? h('p', {style: {textAlign: 'center', padding: 28, color: NAVY, fontWeight: 700}},
-                'بحثنا باسمك في جدول المخيم العام وفريق العمل وما لقينا فعالية مرتبطة فيك، شوف «الجدول العام» لكل الفعاليات.')
-            : table)));
+                `🌴 ${viewed?.name || ''} في إجازة، فما عنده مهام في مخيم تراؤف الشتوي.`)
+            : personal && !person
+              ? h('p', {style: {textAlign: 'center', padding: 28, color: NAVY, fontWeight: 700}},
+                  'بحثنا بالاسم في جدول المخيم العام وفريق العمل وما لقينا فعالية مرتبطة، شوف «الجدول العام» لكل الفعاليات.')
+              : table)));
   };
 }
