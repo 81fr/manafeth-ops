@@ -1,5 +1,5 @@
-import {CAMP} from './campData.js?v=2026.12.23-11';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-11';
+import {CAMP} from './campData.js?v=2026.12.23-12';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-12';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -367,6 +367,17 @@ function gridCanvas(grid) {
     p.lines = wrap(p.c.v, w - 14, font); p.font = font;
     const need = p.lines.length * (p.c.s || 12) * 1.7 + 14;
     if (p.rs === 1) rowH[p.ri] = Math.max(rowH[p.ri], need);
+    p.need = need;
+  }
+  // Merged cells: grow the spanned rows so long text never overlaps
+  // neighbouring cells in the PDF (two general-grid cells overflowed).
+  for (const p of placed) {
+    if (p.rs <= 1) continue;
+    const have = rowH.slice(p.ri, p.ri + p.rs).reduce((a, b) => a + b, 0);
+    if (p.need > have) {
+      const extra = (p.need - have) / p.rs;
+      for (let i = 0; i < p.rs; i++) rowH[p.ri + i] += extra;
+    }
   }
   const H = Math.ceil(rowH.reduce((a, b) => a + b, 0));
   const canvas = document.createElement('canvas');
@@ -658,10 +669,12 @@ export function createCamp(React, useOps, api) {
               tab === 'general' ? cols[i] : i, stickyTop)));
         })));
     };
+    // zoom (not transform: scale) so the sticky time/period header
+    // actually sticks while scrolling — a transformed ancestor breaks
+    // position:sticky in Chrome (verified 2026-12-23, header scrolled away).
     const table = h('div', {
       ref: tableRef, className: 'camp-tables',
-      style: {width: naturalW, minWidth: naturalW,
-        transform: `scale(${scale})`, transformOrigin: 'top right'}},
+      style: {width: naturalW, minWidth: naturalW, zoom: scale}},
       grids.map(renderGrid));
     const btn = (label, onClick, primary, label2) => h('button', {
       type: 'button', disabled: busy, onClick, 'aria-label': label2 || undefined,
@@ -750,8 +763,7 @@ export function createCamp(React, useOps, api) {
                   setScale(pinch.current.scale * touchDist(e.touches) / pinch.current.d);
               },
               onTouchEnd: () => { pinch.current = null; },
-            }, h('div', {style: {width: Math.ceil(naturalW * scale),
-                height: tableH ? Math.ceil(tableH * scale) : undefined}}, table)));
+            }, table));
   }
   return {Nav: CampNavButton, Page: CampPage};
 }

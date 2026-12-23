@@ -101,7 +101,10 @@ test('camp is an in-platform page, table scaled to fit, no popup', async () => {
   assert.doesNotMatch(js, /h\('dialog'/);
   assert.doesNotMatch(js, /showModal/);
   assert.match(js, /className: 'camp-page'/);
-  assert.match(js, /transform: `scale\(\$\{scale\}\)`/);
+  // zoom, not transform: scale — a transformed ancestor breaks the
+  // sticky time/period header (measured 2026-12-23).
+  assert.match(js, /zoom: scale/);
+  assert.doesNotMatch(js, /transform: `scale/);
   assert.match(js, /onNavigate\?\.\('camp'\)/);
   assert.match(integration, /he==="camp"&&e\.jsx\(OpsCampPage/);
   assert.match(css, /\.camp-page\{overflow:hidden\}/);
