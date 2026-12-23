@@ -1,5 +1,5 @@
-import {CAMP} from './campData.js?v=2026.12.23-10';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-10';
+import {CAMP} from './campData.js?v=2026.12.23-11';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-11';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -258,19 +258,60 @@ export function stageGrids(stageId) {
     ...stage.sheets.map((name) => CAMP.sheets[name]).filter(Boolean)];
 }
 
-function gridHtml(grid, title) {
+// Faisal 2026-12-23: the time/period header row stays fixed at the top
+// while scrolling any camp table (personal, general, stages, tasks), so
+// nobody scrolls back up to see the time. Returns the header row indexes:
+// personal من/إلى, stage/detail الوقت row, or period names + times rows.
+export function campHeaderRows(grid) {
+  const vals = (r) => r.cells.map((c) => String(c.v ?? '').trim());
+  for (let i = 0; i < grid.rows.length; i++) {
+    const v = vals(grid.rows[i]);
+    if (v.includes('من') && v.includes('إلى')) return [i];
+    if (v.includes('الوقت') && (v.includes('الفترة') || v.includes('الفعالية')))
+      return [i];
+    if (CAMP.periods.filter((p) => v.includes(p)).length >= 3) {
+      const next = grid.rows[i + 1] ? vals(grid.rows[i + 1]).join(' ') : '';
+      return /\d:\d\d/.test(next) ? [i, i + 1] : [i];
+    }
+  }
+  return [];
+}
+
+const printCell = (c) => {
+  const span = c.span ? ` rowspan="${c.span[0]}" colspan="${c.span[1]}"` : '';
+  const style = `background:${c.bg || '#fff'};color:${c.fg || NAVY};` +
+    `font-weight:${c.b ? 800 : 400};font-size:${Math.max(11, (c.s || 12))}px;` +
+    'border:1px solid #b9c6cb;padding:6px;text-align:center;vertical-align:middle;white-space:pre-line';
+  return `<td${span} style="${style}">${esc(c.v ?? '')}</td>`;
+};
+const printRow = (r) => '<tr>' + r.cells.map(printCell).join('') + '</tr>';
+
+// Print HTML for one grid: title rows in their own table, then the body
+// table with the time/period header in <thead> so the browser repeats it
+// at the top of every printed page.
+export function gridPrintHtml(grid) {
   const cols = grid.widths.map((w) => `<col style="width:${w * 7}px">`).join('');
-  const rows = grid.rows.map((r) => '<tr>' + r.cells.map((c) => {
-    const span = c.span ? ` rowspan="${c.span[0]}" colspan="${c.span[1]}"` : '';
-    const style = `background:${c.bg || '#fff'};color:${c.fg || NAVY};` +
-      `font-weight:${c.b ? 800 : 400};font-size:${Math.max(11, (c.s || 12))}px;` +
-      'border:1px solid #b9c6cb;padding:6px;text-align:center;vertical-align:middle;white-space:pre-line';
-    return `<td${span} style="${style}">${esc(c.v ?? '')}</td>`;
-  }).join('') + '</tr>').join('');
+  const head = campHeaderRows(grid);
+  if (!head.length)
+    return `<table style="margin-bottom:18px"><colgroup>${cols}</colgroup>` +
+      `<tbody>${grid.rows.map(printRow).join('')}</tbody></table>`;
+  const title = grid.rows.slice(0, head[0]);
+  const body = grid.rows.slice(head.at(-1) + 1);
+  return (title.length
+    ? `<table><colgroup>${cols}</colgroup><tbody>` +
+      `${title.map(printRow).join('')}</tbody></table>` : '') +
+    `<table style="margin-bottom:18px"><colgroup>${cols}</colgroup>` +
+    `<thead>${head.map((i) => printRow(grid.rows[i])).join('')}</thead>` +
+    `<tbody>${body.map(printRow).join('')}</tbody></table>`;
+}
+const PRINT_CSS = `@page{size:A3 landscape;margin:8mm}` +
+  `body{font-family:${FONT};margin:0}table{border-collapse:collapse;width:100%}` +
+  `thead{display:table-header-group}tr{break-inside:avoid}`;
+
+function gridHtml(grid, title) {
   return `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">` +
-    `<title>${esc(title)}</title><style>@page{size:A3 landscape;margin:8mm}` +
-    `body{font-family:${FONT};margin:0}table{border-collapse:collapse;width:100%}` +
-    `</style></head><body><table><colgroup>${cols}</colgroup>${rows}</table></body></html>`;
+    `<title>${esc(title)}</title><style>${PRINT_CSS}` +
+    `</style></head><body>${gridPrintHtml(grid)}</body></html>`;
 }
 
 function printGrid(grid, title) { printGrids([grid], title); }
@@ -278,21 +319,9 @@ function printGrids(grids, title) {
   const win = window.open('', '_blank');
   if (!win) { alert('اسمح بالنوافذ المنبثقة للطباعة.'); return; }
   win.opener = null;
-  const tables = grids.map((g) => {
-    const cols = g.widths.map((w) => `<col style="width:${w * 7}px">`).join('');
-    const rows = g.rows.map((r) => '<tr>' + r.cells.map((c) => {
-      const span = c.span ? ` rowspan="${c.span[0]}" colspan="${c.span[1]}"` : '';
-      const style = `background:${c.bg || '#fff'};color:${c.fg || NAVY};` +
-        `font-weight:${c.b ? 800 : 400};font-size:${Math.max(11, (c.s || 12))}px;` +
-        'border:1px solid #b9c6cb;padding:6px;text-align:center;vertical-align:middle;white-space:pre-line';
-      return `<td${span} style="${style}">${esc(c.v ?? '')}</td>`;
-    }).join('') + '</tr>').join('');
-    return `<table style="margin-bottom:18px"><colgroup>${cols}</colgroup>${rows}</table>`;
-  }).join('');
   win.document.write(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">` +
-    `<title>${esc(title)}</title><style>@page{size:A3 landscape;margin:8mm}` +
-    `body{font-family:${FONT};margin:0}table{border-collapse:collapse;width:100%}` +
-    `</style></head><body>${tables}</body></html>`);
+    `<title>${esc(title)}</title><style>${PRINT_CSS}` +
+    `</style></head><body>${grids.map(gridPrintHtml).join('')}</body></html>`);
   win.document.close();
   setTimeout(() => { win.focus(); win.print(); }, 350);
 }
@@ -467,6 +496,7 @@ export function createCamp(React, useOps, api) {
     const [zoom, setZoom] = React.useState(null); // null = fit whole table
     const [boxW, setBoxW] = React.useState(0);
     const [tableH, setTableH] = React.useState(0);
+    const [headH, setHeadH] = React.useState({}); // first header row height per grid
     const boxRef = React.useRef(null);
     const tableRef = React.useRef(null);
     const pinch = React.useRef(null);
@@ -569,15 +599,20 @@ export function createCamp(React, useOps, api) {
     const setScale = (v) => setZoom(Math.min(2, Math.max(fit, v)));
 
     const placed = tab === 'general' ? placedCells(CAMP.general) : [];
-    const cell = (c, i, ri, col) => {
+    const cell = (c, i, ri, col, stickyTop) => {
       const key = tab === 'general' ? activityKey(ri, col, c.v) : null;
       const linked = key ? (linksByKey.get(key) || []) : [];
-      return h('td', {
+      return h(stickyTop === undefined ? 'td' : 'th', {
         key: i, rowSpan: c.span?.[0], colSpan: c.span?.[1],
+        className: stickyTop === undefined ? undefined : 'camp-sticky-head',
+        scope: stickyTop === undefined ? undefined : 'col',
         style: {background: c.bg || '#fff', color: c.fg || NAVY,
           fontWeight: c.b ? 800 : 400, fontSize: Math.max(11, c.s || 12),
           border: '1px solid #b9c6cb', padding: 6, textAlign: 'center',
-          verticalAlign: 'middle', whiteSpace: 'pre-line', fontFamily: FONT},
+          verticalAlign: 'middle', whiteSpace: 'pre-line', fontFamily: FONT,
+          ...(stickyTop === undefined ? {}
+            : {position: 'sticky', top: stickyTop, zIndex: 4,
+               boxShadow: '0 2px 0 #b9c6cb'})},
       }, String(c.v ?? ''),
         linked.length > 0 && h('div', {style: {marginTop: 6, display: 'flex',
           flexWrap: 'wrap', gap: 4, justifyContent: 'center'}},
@@ -602,18 +637,25 @@ export function createCamp(React, useOps, api) {
     const renderGrid = (g, gi) => {
       const w = g.widths.reduce((a, b) => a + b, 0) * 7;
       const src = tab === 'general' && gi === 0 ? CAMP.general : g;
+      const head = campHeaderRows(src);
       return h('table', {
         key: gi, className: 'camp-table',
         style: {borderCollapse: 'collapse', width: w, minWidth: w,
-          marginBottom: 22, boxShadow: '0 6px 24px rgba(18,52,61,0.18)',
-          borderRadius: 10, overflow: 'hidden'}},
+          marginBottom: 22, boxShadow: '0 6px 24px rgba(18,52,61,0.18)'}},
         h('colgroup', null, g.widths.map((cw, i) =>
           h('col', {key: i, style: {width: cw * 7}}))),
         h('tbody', null, src.rows.map((r, ri) => {
           const cols = placed.filter((c) => c.row === ri).map((c) => c.col);
-          return h('tr', {key: ri},
+          const hi = head.indexOf(ri);
+          const stickyTop = hi < 0 ? undefined
+            : hi === 0 ? 0 : (headH[gi] || 0);
+          return h('tr', {key: ri,
+            ref: hi === 0 ? (el) => {
+              if (el && headH[gi] !== el.offsetHeight)
+                setHeadH((prev) => ({...prev, [gi]: el.offsetHeight}));
+            } : undefined},
             r.cells.map((c, i) => cell(c, i, ri,
-              tab === 'general' ? cols[i] : i)));
+              tab === 'general' ? cols[i] : i, stickyTop)));
         })));
     };
     const table = h('div', {
@@ -697,6 +739,7 @@ export function createCamp(React, useOps, api) {
               className: 'camp-viewport', ref: boxRef,
               style: {overflow: 'auto', maxWidth: '100%',
                 height: tableH ? Math.ceil(tableH * scale) + 4 : undefined,
+                maxHeight: 'calc(100dvh - 210px)', minHeight: 280,
                 WebkitOverflowScrolling: 'touch', touchAction: 'pan-x pan-y'},
               onTouchStart: (e) => {
                 if (e.touches.length === 2)
@@ -708,8 +751,7 @@ export function createCamp(React, useOps, api) {
               },
               onTouchEnd: () => { pinch.current = null; },
             }, h('div', {style: {width: Math.ceil(naturalW * scale),
-                height: tableH ? Math.ceil(tableH * scale) : undefined,
-                overflow: 'hidden'}}, table)));
+                height: tableH ? Math.ceil(tableH * scale) : undefined}}, table)));
   }
   return {Nav: CampNavButton, Page: CampPage};
 }
