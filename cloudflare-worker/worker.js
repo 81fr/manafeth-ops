@@ -4,7 +4,7 @@ const ORIGIN='https://81fr.github.io';
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': ORIGIN,
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Ops-Activity',
   'X-Content-Type-Options':'nosniff',
   'Vary':'Origin',
   'Access-Control-Max-Age': '86400',
@@ -130,6 +130,8 @@ export default {
       const ctx=await authenticate(request,env.DB);
       if(!ctx)return denied(401);
       const {actor,state}=ctx;
+      if(post && path==='/api/session/activity')
+        return jsonResponse({ok:true,sessionExpiresAt:ctx.sessionExpiresAt});
       if(ctx.mustChange && !(post && (path==='/api/credentials'||path==='/api/logout')))
         return jsonResponse({ok:false,mustChange:true,error:'يجب تغيير كلمة المرور قبل استخدام المنصة.'},403);
       if(post && path==='/api/logout'){
@@ -199,7 +201,7 @@ export default {
           .filter(Boolean);
 
         return jsonResponse(safeguard({
-          ok:true,backend:'cloudflare-d1',authVersion:2,plan,
+          ok:true,backend:'cloudflare-d1',authVersion:2,plan,sessionExpiresAt:ctx.sessionExpiresAt,
           directory:roster.results||[],state:statePayload,stateUpdatedAt:ctx.version,
           evaluations:evaluations.filter(relevant),auditLogs,
           notifications:notifications.filter(n=>

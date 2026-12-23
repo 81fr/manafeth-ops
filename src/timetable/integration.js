@@ -160,13 +160,13 @@ export async function integrate(original,root) {
   replace('(3/3)', '(6/6)');
   replace('(9/9)', '(18/18)');
   code = code.split('TEACHER_PERIOD_MAXED_3').join('TEACHER_PERIOD_MAXED_6');
-  const imports=`import {project as opsProject,sourceTeacher as opsSource} from "./timetable/roster.js?v=2026.12.23-8";
-    import {createSwapButton} from "./timetable/SwapButton.js?v=2026.12.23-8";
-    import {createOpsPlus,createEmployeePasswordButton,createHomePasswordButton,createForgotPasswordButton} from "./timetable/OpsPlus.js?v=2026.12.23-8";
-    import {createGateway,clean as opsClean} from "./timetable/gateway.js?v=2026.12.23-8";
+  const imports=`import {project as opsProject,sourceTeacher as opsSource} from "./timetable/roster.js?v=2026.12.23-9";
+    import {createSwapButton} from "./timetable/SwapButton.js?v=2026.12.23-9";
+    import {createOpsPlus,createEmployeePasswordButton,createHomePasswordButton,createForgotPasswordButton} from "./timetable/OpsPlus.js?v=2026.12.23-9";
+    import {createGateway,clean as opsClean} from "./timetable/gateway.js?v=2026.12.23-9";
     const opsPlusApi={request:null,credentials:null,forgot:null,resetToken:null};
-    import {createCamp} from "./timetable/camp.js?v=2026.12.23-8";
-    import {escapeText as opsEscape,escapeFields as opsEscapeFields,setupPrint as opsPrint} from "./timetable/reports.js?v=2026.12.23-8";`;
+    import {createCamp} from "./timetable/camp.js?v=2026.12.23-9";
+    import {escapeText as opsEscape,escapeFields as opsEscapeFields,setupPrint as opsPrint} from "./timetable/reports.js?v=2026.12.23-9";`;
   return (imports+'\n'+code).replace(/from\s*"\.\/([a-zA-Z0-9_./-]+\.js(?:\?[^"]*)?)"/g,
     (_,path)=>'from '+JSON.stringify(new URL(path,root).href));
 }

@@ -8,9 +8,15 @@ CREATE TABLE IF NOT EXISTS ops_auth (
 );
 CREATE TABLE IF NOT EXISTS ops_sessions (
  digest TEXT PRIMARY KEY, employee_id TEXT NOT NULL REFERENCES ops_auth(employee_id),
- version INTEGER NOT NULL, expires INTEGER NOT NULL
+ version INTEGER NOT NULL, expires INTEGER NOT NULL,
+ created_at INTEGER, last_seen_at INTEGER
 );
+-- Existing databases (2026-12-23 idle sessions; login alerts watch created_at):
+--   ALTER TABLE ops_sessions ADD COLUMN created_at INTEGER;
+--   ALTER TABLE ops_sessions ADD COLUMN last_seen_at INTEGER;
+--   UPDATE ops_sessions SET created_at=expires-14400000 WHERE created_at IS NULL;
 CREATE INDEX IF NOT EXISTS ops_session_expiry ON ops_sessions(expires);
+CREATE INDEX IF NOT EXISTS ops_session_created ON ops_sessions(created_at);
 CREATE TABLE IF NOT EXISTS ops_attempts (
  bucket TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires INTEGER NOT NULL
 );

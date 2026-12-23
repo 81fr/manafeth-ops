@@ -83,7 +83,6 @@ test('all four designated operators can swap, stale saves are refused and each s
  assert.equal(db.prepare('SELECT payload FROM ops_state').get().payload,previous);
 });
 test('password is hashed, logout and expiration are enforced, reauthentication is required for changes',async()=>{
- // EMP-30, not EMP-31: Saad's session is the non-expiring exception.
  const {request,enroll,db}=fixture();const {token,username,password}=await enroll('EMP-30');
  const other=(await request('login',{username,password})).body.token;
  const newPassword=crypto.randomUUID();
@@ -372,29 +371,51 @@ test('phones: manager-only set/import, overview visibility, masked audit',async(
  assert.equal((await request('admin/set-phone',{employeeId:'EMP-20',phone:''},admin.token)).body.phone,null);
 });
 
-test('EMP-31 session never expires until logout; others still expire',async()=>{
+test('idle sessions: everyone slides with activity and expires after 2h idle',async()=>{
  const {request,enroll,db}=fixture();
  const saad=await enroll('EMP-31');
- assert.ok(saad.token);
- // Client is told a far-future expiry; stored expires stays login+4h so
- // login alerts (expires-4h) keep working.
- const relogin=await request('login',{username:saad.username,password:saad.password});
- assert.ok(relogin.body.expiresAt>Date.now()+365*24*3600000);
- const stored=db.prepare("SELECT MAX(expires) e FROM ops_sessions WHERE employee_id='EMP-31'").get().e;
- assert.ok(stored<Date.now()+5*3600000);
- // Expire his stored session: still authenticated (current session extended).
- db.prepare("UPDATE ops_sessions SET expires=? WHERE employee_id='EMP-31'").run(Date.now()-1000);
- assert.equal((await request('bootstrap',null,relogin.body.token)).status,200);
- // Another employee's expired session is refused, and login cleanup does
- // not delete EMP-31's row.
  const other=await enroll('EMP-20');
- db.prepare("UPDATE ops_sessions SET expires=? WHERE employee_id='EMP-20'").run(Date.now()-1000);
- assert.equal((await request('bootstrap',null,other.token)).status,401);
- await request('login',{username:other.username,password:other.password});
- assert.ok(db.prepare("SELECT COUNT(*) n FROM ops_sessions WHERE employee_id='EMP-31'").get().n>=1);
- // Logout still ends it.
- assert.equal((await request('logout',{},relogin.body.token)).status,200);
- assert.equal((await request('bootstrap',null,relogin.body.token)).status,401);
+ // Login expiry is now+2h for everyone, created_at is the login time
+ // (login alerts watch it; activity must not move it).
+ for(const id of ['EMP-31','EMP-20']){
+  const row=db.prepare('SELECT expires,created_at,last_seen_at FROM ops_sessions WHERE employee_id=?').get(id);
+  assert.ok(Math.abs(row.expires-row.created_at-2*3600000)<5000,id);
+  assert.equal(row.last_seen_at,row.created_at);
+ }
+ // Background GET polling does not slide the deadline.
+ const before=db.prepare("SELECT expires,last_seen_at FROM ops_sessions WHERE employee_id='EMP-20'").get();
+ db.prepare("UPDATE ops_sessions SET last_seen_at=?,expires=? WHERE employee_id='EMP-20'")
+  .run(Date.now()-3600000,Date.now()+3600000);
+ assert.equal((await request('bootstrap',null,other.token)).status,200);
+ let row=db.prepare("SELECT expires,last_seen_at FROM ops_sessions WHERE employee_id='EMP-20'").get();
+ assert.ok(row.expires<Date.now()+3600000+5000);
+ // Explicit activity ping slides it to now+2h, created_at unchanged.
+ const ping=await request('session/activity',{},other.token);
+ assert.equal(ping.status,200);
+ assert.ok(Math.abs(ping.body.sessionExpiresAt-(Date.now()+2*3600000))<5000);
+ row=db.prepare("SELECT expires,created_at,last_seen_at FROM ops_sessions WHERE employee_id='EMP-20'").get();
+ assert.ok(Math.abs(row.expires-(Date.now()+2*3600000))<5000);
+ assert.ok(row.created_at<before.last_seen_at+5000);
+ // 2h idle expires everyone, including EMP-31 (no more exception).
+ for(const [id,token] of [['EMP-20',other.token],['EMP-31',saad.token]]){
+  db.prepare('UPDATE ops_sessions SET last_seen_at=?,expires=? WHERE employee_id=?')
+   .run(Date.now()-2*3600000-1000,Date.now()-1000,id);
+  assert.equal((await request('bootstrap',null,token)).status,401,id);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM ops_sessions WHERE employee_id=?').get(id).n,0);
+ }
+ // Manual logout revokes immediately.
+ const again=await request('login',{username:other.username,password:other.password});
+ assert.equal(again.status,200);
+ assert.equal((await request('logout',{},again.body.token)).status,200);
+ assert.equal((await request('bootstrap',null,again.body.token)).status,401);
+ // Legacy pre-update session (no timestamps) gets one grace window.
+ const legacy=await enroll('EMP-18');
+ db.prepare("UPDATE ops_sessions SET created_at=NULL,last_seen_at=NULL,expires=? WHERE employee_id='EMP-18'")
+  .run(Date.now()+3600000);
+ assert.equal((await request('bootstrap',null,legacy.token)).status,200);
+ row=db.prepare("SELECT expires,created_at,last_seen_at FROM ops_sessions WHERE employee_id='EMP-18'").get();
+ assert.ok(row.created_at&&row.last_seen_at);
+ assert.ok(Math.abs(row.expires-(Date.now()+2*3600000))<5000);
 });
 
 test('camp student links: department heads write, staff read, others denied',async()=>{

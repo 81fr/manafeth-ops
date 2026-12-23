@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {CAMP} from '../src/timetable/campData.js';
 import {campForEmployee, campPersonFor, linkedRows, personalRows,
-  personalGrid} from '../src/timetable/camp.js';
+  personalGrid, referenceLine, stageManagers} from '../src/timetable/camp.js';
 
 test('camp data: general sheet and 34 staff, one unmatched name', () => {
   assert.equal(CAMP.general.rows.length, 48);
@@ -105,4 +105,28 @@ test('camp is an in-platform page, table scaled to fit, no popup', async () => {
   assert.match(js, /onNavigate\?\.\('camp'\)/);
   assert.match(integration, /he==="camp"&&e\.jsx\(OpsCampPage/);
   assert.match(css, /\.camp-page\{overflow:hidden\}/);
+});
+
+test('personal reference is the stage manager, not the event manager', () => {
+  assert.deepEqual(stageManagers().map((x) => [x.label, x.name]), [
+    ['الابتدائي', 'فيصل كساب عبدالله العتيبي'],
+    ['المتوسط', 'مشهور محمد عبيد العنزي'],
+    ['الثانوي', 'سعد عوض حامد المطيري'],
+  ]);
+  // Class supervisors already carry their stage manager.
+  assert.equal(referenceLine(campForEmployee('EMP-01')),
+    'مرجعيتك: مسؤول المرحلة: فيصل كساب عبدالله العتيبي');
+  assert.match(referenceLine(campForEmployee('EMP-09')), /مشهور محمد/);
+  assert.match(referenceLine(campForEmployee('EMP-19')), /سعد عوض/);
+  // Stage managers themselves no longer point at Fahad.
+  assert.match(referenceLine(campForEmployee('EMP-38')), /أنت مسؤول المرحلة \(الابتدائي\)/);
+  assert.doesNotMatch(referenceLine(campForEmployee('EMP-38')), /فهد زامل/);
+  // Activity staff tied to one stage in the general sheet.
+  assert.match(referenceLine(campForEmployee('EMP-10')), /مسؤول المرحلة \(الابتدائي\): فيصل كساب/);
+  // Unknown stage (النظام) and the event manager keep مسؤول الفعالية.
+  assert.match(referenceLine(campForEmployee('EMP-15')), /مسؤول الفعالية: فهد زامل/);
+  assert.match(referenceLine(campForEmployee('EMP-30')), /مسؤول الفعالية: فهد زامل/);
+  // The printed/PDF personal grid carries the same reference line.
+  const head = personalGrid(campForEmployee('EMP-01')).rows[3].cells[0].v;
+  assert.match(head, /مرجعيتك: مسؤول المرحلة: فيصل كساب/);
 });

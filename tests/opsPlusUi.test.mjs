@@ -128,15 +128,16 @@ function gatewayFetch(calls, {mustChange = false} = {}) {
     if (path.includes('/api/bootstrap')) {
       if (!/Bearer A{43}/.test(opts.headers?.Authorization || '')) return reply(401, {ok: false});
       if (mustChange) return reply(403, {ok: false, mustChange: true});
-      return reply(200, {ok: true, state: {employees: [EMP]}});
+      return reply(200, {ok: true, sessionExpiresAt: Date.now()+7200000, state: {employees: [EMP]}});
     }
     if (path.endsWith('/api/logout')) return reply(200, {ok: true});
+    if (path.endsWith('/api/session/activity')) return reply(200, {ok: true, sessionExpiresAt: Date.now()+7200000});
     if (path.endsWith('/api/credentials')) return reply(200, {ok: true, username: 'emp10'});
     return reply(404, {ok: false});
   };
 }
 
-test('session persists across refresh via sessionStorage and clears on logout', async () => {
+test('session persists across refresh/close in local storage and clears on logout', async () => {
   const originalFetch = globalThis.fetch;
   const storage = fakeStorage();
   const calls = [];
@@ -146,6 +147,8 @@ test('session persists across refresh via sessionStorage and clears on logout', 
     assert.equal((await first.login('emp10', 'whatever-pass', [EMP])).ok, true);
     assert.equal(storage.map.size, 1);
     assert.ok(![...storage.map.values()].join('').includes('whatever-pass'));
+    const saved=JSON.parse([...storage.map.values()][0]);
+    assert.ok(Math.abs(Date.now()-saved.lastActivityAt)<5000);
     // Simulated refresh: a fresh gateway restores without a password.
     const second = createGateway('https://example.invalid', storage);
     const restored = await second.restore([EMP]);
@@ -173,6 +176,28 @@ test('restore fails closed and clears storage for must-change or expired session
     const expired = createGateway('https://example.invalid', storage);
     assert.equal((await expired.restore([EMP])).ok, false);
     assert.equal(storage.map.size, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('restore after 2h idle fails closed; legacy sessionStorage migrates', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    const storage = fakeStorage(), legacy = fakeStorage();
+    globalThis.fetch = gatewayFetch([]);
+    storage.setItem('manafeth_ops_session_v1', JSON.stringify(
+      {token: 'A'.repeat(43), employeeId: EMP.id,
+       expiresAt: Date.now()+3600000, lastActivityAt: Date.now()-2*3600000-1000}));
+    assert.equal((await createGateway('https://example.invalid', storage, legacy)
+      .restore([EMP])).ok, false);
+    assert.equal(storage.map.size, 0);
+    // Pre-update entry in sessionStorage (no lastActivityAt) migrates.
+    legacy.setItem('manafeth_ops_session_v1', JSON.stringify(
+      {token: 'A'.repeat(43), employeeId: EMP.id, expiresAt: Date.now()+3600000}));
+    const restored = await createGateway('https://example.invalid', storage, legacy)
+      .restore([EMP]);
+    assert.equal(restored.ok, true);
+    assert.equal(storage.map.size, 1);
+    assert.ok(JSON.parse([...storage.map.values()][0]).lastActivityAt > 0);
   } finally { globalThis.fetch = originalFetch; }
 });
 

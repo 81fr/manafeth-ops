@@ -1,4 +1,4 @@
-import {initialPlan,valid,exchange,canSwap,active} from './roster.js?v=2026.12.23-8';
+import {initialPlan,valid,exchange,canSwap,active} from './roster.js?v=2026.12.23-9';
 const failure=error=>({ok:false,error});
 const retry='لم يتأكد الحفظ. حدّث الصفحة وتحقق من الجدول قبل إعادة المحاولة.';
 const stale='تغيّر الجدول. حدّث الصفحة وراجع الجدولين من جديد.';
@@ -8,43 +8,99 @@ export function clean(value) {
   return JSON.parse(JSON.stringify(value,(k,v)=>/^(?:customPassword|newPassword|currentPassword|password|passwordHash|passwordSalt|sessionToken|token|__proto__|constructor|prototype)$/i.test(k)?undefined:v));
 }
 const SESSION_KEY='manafeth_ops_session_v1';
-function defaultStorage(){
-  try{return typeof sessionStorage!=='undefined'?sessionStorage:null;}catch{return null;}
+export const IDLE_SESSION_MS=2*3600000;
+function browserStorage(name){
+  try{return typeof window!=='undefined'?window[name]:null;}catch{return null;}
 }
-export function createGateway(base,storage=defaultStorage()) {
+// Faisal, 2026-12-23: everyone stays signed in across refresh/close
+// (localStorage, token only — never the password) until they log out
+// themselves or 2 hours pass with no activity. Legacy sessionStorage
+// sessions are migrated on restore so nobody is logged out by the update.
+export function createGateway(base,storage=browserStorage('localStorage'),
+    legacyStorage=browserStorage('sessionStorage')) {
   let token=null, userId=null, latest=null, mode='signedOut', sessionEnd=0, saving=false;
-  // Persist only the opaque session token (never the password) in
-  // sessionStorage so a page refresh keeps the sign-in until the server
-  // session itself expires (4 hours); closing the tab drops it.
+  let lastActivityAt=0, activityPending=false, lastPingAt=0, lastPersistAt=0;
+  let activityTimer=null, listenersInstalled=false;
+  const idleExceeded=()=>!!token&&lastActivityAt>0&&Date.now()-lastActivityAt>=IDLE_SESSION_MS;
   function persist(){
+    lastPersistAt=Date.now();
     try{
-      if(token&&userId&&sessionEnd>Date.now())
-        storage?.setItem(SESSION_KEY,JSON.stringify({token,employeeId:userId,expiresAt:sessionEnd}));
+      if(token&&userId&&sessionEnd>Date.now()&&!idleExceeded())
+        storage?.setItem(SESSION_KEY,JSON.stringify(
+          {token,employeeId:userId,expiresAt:sessionEnd,lastActivityAt}));
       else storage?.removeItem(SESSION_KEY);
     }catch{}
   }
-  function clearStored(){try{storage?.removeItem(SESSION_KEY);}catch{}}
+  function clearStored(){
+    try{storage?.removeItem(SESSION_KEY);}catch{}
+    try{if(legacyStorage&&legacyStorage!==storage)legacyStorage.removeItem(SESSION_KEY);}catch{}
+  }
+  function adoptSessionEnd(body){
+    const end=body?.sessionExpiresAt??body?.expiresAt;
+    if(Number.isFinite(end)&&end>Date.now()&&token){sessionEnd=end;persist();}
+  }
   async function request(path,opts={},ms=12000,publicRequest=false) {
-    if (!publicRequest && (!userId || Date.now()>=sessionEnd)) {
-      if(userId) expire();
+    if (!publicRequest && (!userId || Date.now()>=sessionEnd || idleExceeded())) {
+      if(userId) await endSession(true);
       return failure('سجّل الدخول من جديد.');
     }
     const ctl=new AbortController(), time=setTimeout(()=>ctl.abort(),ms);
+    const activity=!publicRequest&&activityPending;
+    if(activity)activityPending=false;
     try {
       const response=await fetch(base+path,{...opts,cache:'no-store',credentials:'omit',redirect:'error',
         referrerPolicy:'no-referrer',signal:ctl.signal,headers:{
           ...(opts.body?{'Content-Type':'application/json'}:{}),
+          ...(activity?{'X-Ops-Activity':'1'}:{}),
           ...(token&&!publicRequest?{Authorization:'Bearer '+token}:{})}});
       const body=await response.json().catch(()=>null);
       if(!publicRequest && response.status===401) expire();
       if(!response.ok || !body) return {ok:false,status:response.status,error:response.status===409?stale:response.status===403?'لا تملك صلاحية هذا الإجراء.':response.status===429?'محاولات كثيرة. انتظر قليلًا ثم أعد المحاولة.':response.status===401?wrong:'تعذر تنفيذ الطلب.'};
+      if(!publicRequest)adoptSessionEnd(body);
       return clean(body);
     } catch {return failure('تعذر الاتصال بالخادم. تحقق من الاتصال ثم أعد المحاولة.');}
     finally {clearTimeout(time);}
   }
   function expire(){
-    token=null;userId=null;latest=null;mode='signedOut';sessionEnd=0;clearStored();
+    token=null;userId=null;latest=null;mode='signedOut';sessionEnd=0;
+    lastActivityAt=0;activityPending=false;clearStored();
+    if(activityTimer){clearInterval(activityTimer);activityTimer=null;}
     if(typeof window!=='undefined') window.dispatchEvent(new Event('ops-session-ended'));
+  }
+  // Manual logout and idle auto-logout both revoke the server session.
+  async function endSession(revoke){
+    const current=token;
+    expire();
+    if(revoke&&current){
+      try{await fetch(base+'/api/logout',{method:'POST',cache:'no-store',credentials:'omit',
+        redirect:'error',referrerPolicy:'no-referrer',
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+current},
+        body:'{}'});}catch{}
+    }
+  }
+  function noteActivity(){
+    if(!token)return;
+    if(idleExceeded()){void endSession(true);return;}
+    lastActivityAt=Date.now();activityPending=true;
+    if(Date.now()-lastPersistAt>5000)persist();
+    // Slide the server deadline at most every 5 minutes of activity;
+    // ordinary actions in between also carry the activity header.
+    if(Date.now()-lastPingAt>5*60000){
+      lastPingAt=Date.now();
+      void request('/api/session/activity',{method:'POST',body:'{}'});
+    }
+  }
+  function installActivityTracking(){
+    if(typeof window==='undefined')return;
+    if(!activityTimer)activityTimer=setInterval(()=>{if(idleExceeded())void endSession(true);},30000);
+    if(listenersInstalled)return;
+    listenersInstalled=true;
+    for(const name of ['pointerdown','keydown','touchstart','wheel'])
+      window.addEventListener(name,noteActivity,{passive:true});
+    document.addEventListener('visibilitychange',()=>{
+      if(document.visibilityState==='visible'&&idleExceeded())void endSession(true);
+    });
+    window.addEventListener('pagehide',()=>persist());
   }
   const post=(path,data)=>request(path,{method:'POST',body:JSON.stringify(data)});
   function adopt(boot) {
@@ -68,6 +124,7 @@ export function createGateway(base,storage=defaultStorage()) {
     const auth=await rawLogin(account,password);
     if (!auth.ok || !auth.token || !auth.employeeId) return failure(auth.error||wrong);
     mode='secure'; token=auth.token;userId=auth.employeeId;sessionEnd=auth.expiresAt;
+    lastActivityAt=Date.now();activityPending=false;lastPingAt=Date.now();installActivityTracking();
     if(auth.mustChange){
       // Do not persist yet: a refresh mid-forced-change must not restore a
       // session that still owes a password change we cannot complete
@@ -83,22 +140,40 @@ export function createGateway(base,storage=defaultStorage()) {
     const rows=first?.state?.employees?.length?first.state.employees:defaults;
     const employee=rows?.find(x=>x.id===userId);
     if(!first?.ok || !active(employee) || first.state?.deletedItems?.some(x=>x.entityType==='employee'&&x.entityId===userId&&!x.isRestored)) {
-      expire(); return failure(wrong);
+      // A network blip on refresh must not destroy a valid stored session:
+      // keep it for the next attempt; only server refusals fail closed.
+      if(first?.ok||first?.status){expire();return failure(wrong);}
+      const keep={token,userId,sessionEnd,lastActivityAt};
+      token=null;userId=null;mode='signedOut';sessionEnd=0;lastActivityAt=0;
+      try{storage?.setItem(SESSION_KEY,JSON.stringify(
+        {token:keep.token,employeeId:keep.userId,expiresAt:keep.sessionEnd,lastActivityAt:keep.lastActivityAt}));}catch{}
+      return failure('تعذر الاتصال بالخادم. حدّث الصفحة لإعادة المحاولة دون تسجيل دخول.');
     }
     return {ok:true,employee,employees:rows,boot:first};
   }
-  // Restore a persisted session after a page refresh. The server remains
-  // the authority: bootstrap revalidates the token, and a must-change or
-  // expired/revoked session (403/401) clears storage and fails closed.
+  // Restore a persisted session after refresh/close. The server remains
+  // the authority: bootstrap revalidates the token, and a must-change,
+  // expired/revoked or 2-hours-idle session clears storage, failing closed.
   async function restore(defaults) {
     let saved=null;
     try{saved=JSON.parse(storage?.getItem(SESSION_KEY)||'null');}catch{}
+    if(!saved&&legacyStorage&&legacyStorage!==storage){
+      try{saved=JSON.parse(legacyStorage.getItem(SESSION_KEY)||'null');}catch{}
+    }
+    const now=Date.now();
+    // Legacy entries have no lastActivityAt: treat the restore itself as
+    // the start of the idle window (server applies the same grace).
+    const lastActivity=Number.isFinite(saved?.lastActivityAt)?saved.lastActivityAt:now;
     if(!saved||typeof saved.token!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(saved.token)
       ||typeof saved.employeeId!=='string'||!Number.isFinite(saved.expiresAt)
-      ||saved.expiresAt<=Date.now()){clearStored();return failure(wrong);}
-    mode='secure';token=saved.token;userId=saved.employeeId;sessionEnd=saved.expiresAt;
+      ||now-lastActivity>=IDLE_SESSION_MS
+      ||(saved.expiresAt<=now&&saved.employeeId!=='EMP-31')){clearStored();return failure(wrong);}
+    mode='secure';token=saved.token;userId=saved.employeeId;
+    sessionEnd=Math.max(saved.expiresAt,now+60000);
+    lastActivityAt=lastActivity;activityPending=false;lastPingAt=now;
+    installActivityTracking();
     const result=await finishLogin(defaults);
-    if(!result.ok)expire();
+    if(result.ok)persist();
     return result;
   }
   async function forcedPasswordChange(currentPassword) {
@@ -155,10 +230,7 @@ export function createGateway(base,storage=defaultStorage()) {
       return obj;
     } catch {return failure('تعذر الاتصال بخدمة الدخول.');} finally {clearTimeout(timer);}
   }
-  function logout() {
-    if (token) void post('/api/logout',{});
-    expire();
-  }
+  function logout() { void endSession(true); }
   function saveState(state,updatedBy) {
     const payload=clean(state);
     delete payload[key];delete payload.timetablePlan;delete payload.taqwiyahSchedule;delete payload.weeklyCommitments;
@@ -172,9 +244,9 @@ export function createGateway(base,storage=defaultStorage()) {
     if(data.newPassword && (data.newPassword.length<8 || data.newPassword.length>128))
       return failure('استخدم 8 إلى 128 حرفًا لكلمة المرور الجديدة.');
     const result=await post('/api/credentials',data);
-    // A password change drops the persisted token; the in-memory session
-    // continues, but the next refresh requires signing in again.
-    if(result.ok&&data.newPassword)clearStored();
+    // A password change keeps the (server-revalidated) session persisted,
+    // like any other activity; the password itself is never stored.
+    if(result.ok){lastActivityAt=Date.now();persist();}
     return result;
   }
   async function swap(a,b,revision,user,employees) {

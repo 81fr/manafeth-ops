@@ -51,14 +51,15 @@ export async function attempt(db,tag,max) {
    .bind(bucket,now+600000).first();
  return row?.hits<=max;
 }
-// Faisal's exception: Saad Awad (EMP-31) stays signed in until he logs out
-// himself (or a password reset / manager revocation deletes the session).
-// The stored expires stays login+4h so login alerts (expires-4h) and their
-// watermark keep working; authenticate() ignores expiry for EMP-31 and the
-// expired-session cleanup never deletes his row. The client is told a
-// far-future expiresAt so its stored session survives refresh too.
-export const NON_EXPIRING_EMPLOYEE='EMP-31';
-const SESSION_MS=4*3600000, LONG_SESSION_MS=10*365*24*3600000;
+// Faisal, 2026-12-23: every employee stays signed in across refresh/close
+// until they log out themselves or 2 hours pass with no activity. The
+// session expiry therefore slides with real user activity only (explicit
+// activity ping / X-Ops-Activity header / non-GET action), never with
+// background polling. created_at is the login time and is what login
+// alerts watch; last_seen_at is the last activity; expires is always
+// last activity + 2h. The old EMP-31-only exception is gone.
+export const IDLE_SESSION_MS=2*3600000;
+const SESSION_MS=IDLE_SESSION_MS;
 export async function login(db,req,data,reply) {
  const user=String(data.username||'').trim().toLowerCase();
  if(!user||user.length>100||typeof data.password!=='string'||!data.password||data.password.length>256)return reply(blank(),401);
@@ -71,12 +72,12 @@ export async function login(db,req,data,reply) {
  if(!actor||String(actor.username).toLowerCase()!==user)return reply(blank(),401);
  const now=Date.now(),token=randomToken(32),expiresAt=now+SESSION_MS;
  await db.batch([
-  db.prepare('DELETE FROM ops_sessions WHERE expires<=? AND employee_id<>?').bind(now,NON_EXPIRING_EMPLOYEE),
+  db.prepare('DELETE FROM ops_sessions WHERE expires<=? AND (last_seen_at IS NOT NULL OR employee_id<>?)').bind(now,'EMP-31'),
   db.prepare('DELETE FROM ops_attempts WHERE expires<=? OR bucket=?').bind(now,await sha('account:'+user+'-'+Math.floor(now/600000))),
-  db.prepare('INSERT INTO ops_sessions(digest,employee_id,version,expires) VALUES(?,?,?,?)').bind(await sha(token),actor.id,row.version,expiresAt)
+  db.prepare('INSERT INTO ops_sessions(digest,employee_id,version,expires,created_at,last_seen_at) VALUES(?,?,?,?,?,?)').bind(await sha(token),actor.id,row.version,expiresAt,now,now)
  ]);
- return reply({ok:true,token,employeeId:actor.id,
-  expiresAt:actor.id===NON_EXPIRING_EMPLOYEE?now+LONG_SESSION_MS:expiresAt,
+ return reply({ok:true,token,employeeId:actor.id,expiresAt,
+  sessionExpiresAt:expiresAt,idleTimeoutMs:IDLE_SESSION_MS,
   mustChange:row.must_change===1});
 }
 // Pre-login "forgot password": no email/phone on file, so this only
@@ -284,14 +285,39 @@ export async function importPhones(db,ctx,body,reply){
 export async function authenticate(req,db) {
  const header=/^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.get('Authorization')||'');
  if(!header)return null;
- const digest=await sha(header[1]);
- const row=await db.prepare('SELECT a.employee_id, a.username, a.version, a.must_change FROM ops_sessions s JOIN ops_auth a ON a.employee_id=s.employee_id AND s.version=a.version WHERE s.digest=? AND (s.expires>? OR a.employee_id=?)')
-   .bind(digest,Date.now(),NON_EXPIRING_EMPLOYEE).first();
+ const digest=await sha(header[1]),now=Date.now();
+ const row=await db.prepare(`SELECT a.employee_id, a.username, a.version, a.must_change,
+   s.expires, s.created_at, s.last_seen_at
+   FROM ops_sessions s JOIN ops_auth a ON a.employee_id=s.employee_id AND s.version=a.version
+   WHERE s.digest=?`).bind(digest).first();
  if(!row)return null;
+ let expires=row.expires,lastSeen=row.last_seen_at,created=row.created_at;
+ if(lastSeen==null){
+  // Pre-2026-12-23 session: expires was login+4h and EMP-31 never expired.
+  // One transition grace: a still-valid session (or Saad's) gets a fresh
+  // 2h idle window from now instead of logging everyone out at deploy.
+  if(expires<=now&&row.employee_id!=='EMP-31')return null;
+  created=created??(expires-4*3600000);lastSeen=now;expires=now+IDLE_SESSION_MS;
+  await db.prepare('UPDATE ops_sessions SET expires=?,created_at=?,last_seen_at=? WHERE digest=?')
+   .bind(expires,created,lastSeen,digest).run();
+ } else if(expires<=now||now-lastSeen>=IDLE_SESSION_MS){
+  await db.prepare('DELETE FROM ops_sessions WHERE digest=?').bind(digest).run();
+  return null;
+ }
+ // Real activity slides the idle deadline; background GET polling does not.
+ const path=new URL(req.url).pathname;
+ const active=req.headers.get('X-Ops-Activity')==='1'||path==='/api/session/activity'
+   ||(req.method!=='GET'&&path!=='/api/logout');
+ if(active&&now-lastSeen>=30000){
+  lastSeen=now;expires=now+IDLE_SESSION_MS;
+  await db.prepare('UPDATE ops_sessions SET expires=?,last_seen_at=? WHERE digest=? AND expires>?')
+   .bind(expires,lastSeen,digest,now).run();
+ }
  const {state,version}=await stateRow(db);
  const actor=employee(state,row.employee_id);
  if(!actor || actor.username?.toLowerCase()!==row.username.toLowerCase())return null;
- return {actor,digest,state,version,mustChange:row.must_change===1};
+ return {actor,digest,state,version,mustChange:row.must_change===1,
+  sessionExpiresAt:expires,sessionCreatedAt:created,sessionLastSeenAt:lastSeen};
 }
 export async function getPlan(db,state) {
  const saved=await db.prepare('SELECT plan FROM ops_timetable WHERE term=?').bind(TERM).first();
