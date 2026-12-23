@@ -196,3 +196,34 @@ test('camp improvements: now/next, overrides, search, cover, counts, whatsapp', 
     {'5:4': {registered: 2, present: 1}});
   assert.match(campWhatsappText(campForEmployee('EMP-38')), /مخيم تراؤف الشتوي/);
 });
+
+test('camp round 2: countdown, checklist, survey, sync diff, alert, contact', async () => {
+  const {countdownParts, checklistProgress, surveySummary, sheetDiff,
+    alertDue, stageManagerFor, CAMP_GATHER_AT} =
+    await import('../src/timetable/camp.js');
+  const before = new Date(CAMP_GATHER_AT).getTime() - 90 * 60000;
+  assert.equal(countdownParts(CAMP_GATHER_AT, before).minutes, 90);
+  assert.equal(countdownParts(CAMP_GATHER_AT, before + 91 * 60000).done, true);
+  assert.deepEqual(checklistProgress([{done: true}, {done: false}]),
+    {done: 1, total: 2, percent: 50});
+  const sum = surveySummary([{kind: 'staff', rating: 5},
+    {kind: 'student', rating: 4}, {kind: 'student', rating: 2}]);
+  assert.equal(sum.staff.average, 5);
+  assert.equal(sum.student.average, 3);
+  const grid = {widths: [10], rows: [{cells: [{v: 'أ'}]}, {cells: [{v: 'ب'}]}]};
+  assert.deepEqual(sheetDiff(grid, {'0:0': 'أ', '1:0': 'ج'}),
+    [{key: '1:0', from: 'ب', to: 'ج'}]);
+  const rows = [['2:00 م', '2:45 م', 'استقبال', 'البوابة', ''],
+    ['2:45 م', '3:15 م', 'صلاة', 'المصلى', '']];
+  assert.equal(alertDue(rows, 14 * 60 + 41).inMinutes, 4);
+  assert.equal(alertDue(rows, 14 * 60 + 30), null);
+  const ref = stageManagerFor(campForEmployee('EMP-01'));
+  assert.equal(ref.emp, 'EMP-38');
+  assert.equal(ref.isSelf, false);
+  const fs = await import('node:fs');
+  const js = fs.readFileSync(new URL('../src/timetable/camp.js', import.meta.url), 'utf8');
+  for (const marker of ['قائمة تحقق قبل الانطلاق', 'استبيان تقييم',
+    'أرشيف نسخة المخيم', 'مزامنة ملف الإكسل', 'خط كبير وتباين عالٍ',
+    'تنبيه قبل الفترة', 'التجمع للحافلات', 'تصدير كامل', 'مسؤول مرحلتك'])
+    assert.match(js, new RegExp(marker), marker);
+});

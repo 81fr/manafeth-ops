@@ -1,4 +1,4 @@
-import {authenticate,login,getPlan,swap,credentials,safeguard,permitted,filteredState,absenceCover,adminOverview,resetPassword,directoryImport,forgotPassword,resetWithToken,setEmployeeEmail,setEmployeePhone,importPhones,campStudentLinks,campStudentSearch,campStudentAdd,campStudentDelete,campView,campBootstrap,campAttendance,campNoteAdd,campNoteDelete,campCoverAdd,campCoverDelete,campOverridesSave} from './access.js';
+import {authenticate,login,getPlan,swap,credentials,safeguard,permitted,filteredState,absenceCover,adminOverview,resetPassword,directoryImport,forgotPassword,resetWithToken,setEmployeeEmail,setEmployeePhone,importPhones,campStudentLinks,campStudentSearch,campStudentAdd,campStudentDelete,campView,campBootstrap,campAttendance,campNoteAdd,campNoteDelete,campCoverAdd,campCoverDelete,campOverridesSave,campChecklistToggle,campChecklistAdd,campChecklistDelete,campSurveyAdd,campSurveyPublic,campSnapshotCreate,campSnapshotGet,campSnapshotDelete,campExport,campSheetPreview} from './access.js';
 
 const ORIGIN='https://81fr.github.io';
 const CORS_HEADERS = {
@@ -127,6 +127,7 @@ export default {
       if(post&&path==='/api/login')return await login(env.DB,request,body,jsonResponse);
       if(post&&path==='/api/forgot-password')return await forgotPassword(env.DB,request,body,jsonResponse,env);
       if(post&&path==='/api/reset-password-token')return await resetWithToken(env.DB,request,body,jsonResponse);
+      if(post&&path==='/api/camp/survey-public')return await campSurveyPublic(env.DB,request,body,jsonResponse);
       const ctx=await authenticate(request,env.DB);
       if(!ctx)return denied(401);
       const {actor,state}=ctx;
@@ -159,6 +160,15 @@ export default {
       if(post && path==='/api/camp/covers')return await campCoverAdd(env.DB,ctx,body,jsonResponse);
       if(post && path==='/api/camp/covers/delete')return await campCoverDelete(env.DB,ctx,body,jsonResponse);
       if(post && path==='/api/camp/overrides')return await campOverridesSave(env.DB,ctx,body,jsonResponse);
+      if(post && path==='/api/camp/checklist/toggle')return await campChecklistToggle(env.DB,ctx,body,jsonResponse);
+      if(post && path==='/api/camp/checklist')return await campChecklistAdd(env.DB,ctx,body,jsonResponse);
+      if(post && path==='/api/camp/checklist/delete')return await campChecklistDelete(env.DB,ctx,body,jsonResponse);
+      if(post && path==='/api/camp/survey')return await campSurveyAdd(env.DB,ctx,body,jsonResponse);
+      if(post && path==='/api/camp/snapshots')return await campSnapshotCreate(env.DB,ctx,body,jsonResponse);
+      if(post && path==='/api/camp/snapshots/get')return await campSnapshotGet(env.DB,ctx,body,jsonResponse);
+      if(post && path==='/api/camp/snapshots/delete')return await campSnapshotDelete(env.DB,ctx,body,jsonResponse);
+      if(!post && path==='/api/camp/export')return await campExport(env.DB,ctx,jsonResponse);
+      if(post && path==='/api/camp/sheet-preview')return await campSheetPreview(env.DB,ctx,jsonResponse);
       body=safeguard(body);
       if (request.method === 'GET' && path === '/api/bootstrap') {
         const [evRows,audRows,ntfRows,plan,roster]=await Promise.all([

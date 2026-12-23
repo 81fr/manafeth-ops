@@ -684,14 +684,20 @@ export async function campView(db,ctx,reply){
 }
 export async function campBootstrap(db,ctx,reply){
  const manager=isCampManager(ctx.actor);
- const [links,ov,notes,covers,views,phones]=await Promise.all([
+ await campChecklistSeed(db);
+ const [links,ov,notes,covers,views,phones,checklist,survey,snapshots]=await Promise.all([
   db.prepare(`SELECT id,activity_key,activity_title,student_id,student_name,
    added_by,added_by_name,created_at,present FROM camp_student_links ORDER BY created_at`).all(),
   db.prepare('SELECT payload,updated_by_name,updated_at FROM camp_overrides WHERE id=1').first(),
   manager?db.prepare('SELECT * FROM camp_notes ORDER BY created_at DESC LIMIT 200').all():{results:[]},
   db.prepare('SELECT * FROM camp_covers ORDER BY created_at').all(),
   manager?db.prepare('SELECT * FROM camp_views ORDER BY last_at DESC').all():{results:[]},
-  manager?db.prepare('SELECT employee_id,phone FROM ops_auth WHERE phone IS NOT NULL').all():{results:[]}]);
+  manager?db.prepare('SELECT employee_id,phone FROM ops_auth WHERE phone IS NOT NULL').all()
+   :db.prepare(`SELECT employee_id,phone FROM ops_auth WHERE phone IS NOT NULL
+     AND employee_id IN ('EMP-38','EMP-17','EMP-31','EMP-30','EMP-37')`).all(),
+  manager?db.prepare('SELECT * FROM camp_checklist ORDER BY sort,updated_at').all():{results:[]},
+  manager?db.prepare('SELECT * FROM camp_survey ORDER BY created_at DESC LIMIT 500').all():{results:[]},
+  manager?db.prepare('SELECT id,kind,title,created_by_name,created_at FROM camp_snapshots ORDER BY created_at DESC LIMIT 100').all():{results:[]}]);
  let overrides={};
  try{overrides=ov?.payload?JSON.parse(ov.payload):{};}catch{overrides={};}
  return reply({ok:true,canManage:manager,
@@ -706,7 +712,13 @@ export async function campBootstrap(db,ctx,reply){
    createdByName:r.created_by_name,createdAt:r.created_at})),
   views:(views?.results||[]).map(r=>({employeeId:r.employee_id,employeeName:r.employee_name,
    firstAt:r.first_at,lastAt:r.last_at,views:r.views})),
-  phones:Object.fromEntries((phones?.results||[]).map(r=>[r.employee_id,r.phone]))});
+  phones:Object.fromEntries((phones?.results||[]).map(r=>[r.employee_id,r.phone])),
+  checklist:(checklist?.results||[]).map(r=>({id:r.id,label:r.label,done:!!r.done,
+   doneByName:r.done_by_name})),
+  survey:(survey?.results||[]).map(r=>({id:r.id,kind:r.kind,name:r.name,
+   rating:r.rating,liked:r.liked,improve:r.improve,createdAt:r.created_at})),
+  snapshots:(snapshots?.results||[]).map(r=>({id:r.id,kind:r.kind,title:r.title,
+   createdByName:r.created_by_name,createdAt:r.created_at}))});
 }
 export async function campAttendance(db,ctx,body,reply){
  if(!isCampManager(ctx.actor))return reply(blank(),403);
@@ -799,4 +811,193 @@ export async function campOverridesSave(db,ctx,body,reply){
    `عدّل بيانات المخيم (${Object.values(clean).reduce((a,c)=>a+Object.keys(c).length,0)} خلية).`,
    {cells:Object.fromEntries(Object.entries(clean).map(([k,c])=>[k,Object.keys(c)]))})]);
  return reply({ok:true,overrides:clean,overridesBy:ctx.actor.name,overridesAt:now});
+}
+
+// ---- Camp extra improvements (Faisal 2026-12-23 «نفّذ الجميع» round 2) ----
+const CHECKLIST_SEED=['الحافلات جاهزة ومرقمة','أدوات الفعاليات والمسابقات',
+ 'الضيافة والوجبات','الإسعافات الأولية','مكبرات الصوت والمسرح',
+ 'بطاقات/أساور الطلاب','قوائم الحضور والمغادرة','شواحن وبطاريات احتياط'];
+export async function campChecklistSeed(db){
+ const row=await db.prepare('SELECT COUNT(*) AS n FROM camp_checklist').first();
+ if(row?.n)return;
+ const now=new Date().toISOString();
+ await db.batch(CHECKLIST_SEED.map((label,i)=>db.prepare(
+  'INSERT INTO camp_checklist(id,label,done,sort,updated_at) VALUES(?,?,0,?,?)')
+  .bind('CK-'+(i+1),label,i,now)));
+}
+export async function campChecklistToggle(db,ctx,body,reply){
+ if(!isCampManager(ctx.actor))return reply(blank(),403);
+ const id=cleanText(body?.id,80),done=body?.done?1:0;
+ const row=id&&await db.prepare('SELECT * FROM camp_checklist WHERE id=?').bind(id).first();
+ if(!row)return reply(blank(),404);
+ const now=new Date().toISOString();
+ await db.batch([
+  db.prepare('UPDATE camp_checklist SET done=?,done_by=?,done_by_name=?,updated_at=? WHERE id=?')
+   .bind(done,done?ctx.actor.id:null,done?ctx.actor.name:null,now,id),
+  campAudit(db,ctx.actor,'camp_checklist',done?'إنجاز بند انطلاق المخيم':'إلغاء بند انطلاق المخيم',
+   id,row.label,`${done?'أنجز':'ألغى'} بند «${row.label}» في قائمة تحقق المخيم.`,{done:!!done})]);
+ return reply({ok:true,id,done:!!done,doneByName:done?ctx.actor.name:null});
+}
+export async function campChecklistAdd(db,ctx,body,reply){
+ if(!isCampManager(ctx.actor))return reply(blank(),403);
+ const label=cleanText(body?.label,200);
+ if(!label)return reply({ok:false,error:'اكتب البند أولًا.'},400);
+ const id='CK-'+crypto.randomUUID(),now=new Date().toISOString();
+ const row=await db.prepare('SELECT COALESCE(MAX(sort),0)+1 AS n FROM camp_checklist').first();
+ await db.prepare('INSERT INTO camp_checklist(id,label,done,sort,updated_at) VALUES(?,?,0,?,?)')
+  .bind(id,label,row?.n||99,now).run();
+ return reply({ok:true,item:{id,label,done:false,doneByName:null}});
+}
+export async function campChecklistDelete(db,ctx,body,reply){
+ if(!isCampManager(ctx.actor))return reply(blank(),403);
+ const id=cleanText(body?.id,80);
+ if(!id)return reply(blank(),404);
+ await db.prepare('DELETE FROM camp_checklist WHERE id=?').bind(id).run();
+ return reply({ok:true,id});
+}
+const surveyClean=body=>{
+ const kind=body?.kind==='student'?'student':'staff';
+ const rating=Math.round(Number(body?.rating)||0);
+ if(rating<1||rating>5)return null;
+ return {kind,name:cleanText(body?.name,120),rating,
+  liked:cleanText(body?.liked,1000),improve:cleanText(body?.improve,1000)};
+};
+export async function campSurveyAdd(db,ctx,body,reply){
+ const s=surveyClean(body);
+ if(!s)return reply({ok:false,error:'اختر تقييمًا من 1 إلى 5.'},400);
+ if(!await attempt(db,'camp-survey:'+ctx.actor.id,20))return reply(blank(),429);
+ const id='CS-'+crypto.randomUUID(),now=new Date().toISOString();
+ await db.prepare(`INSERT INTO camp_survey(id,kind,name,rating,liked,improve,created_by,created_at)
+  VALUES(?,?,?,?,?,?,?,?)`).bind(id,s.kind,s.name||ctx.actor.name,s.rating,
+  s.liked,s.improve,ctx.actor.id,now).run();
+ return reply({ok:true,id});
+}
+export async function campSurveyPublic(db,request,body,reply){
+ const s=surveyClean({...body,kind:'student'});
+ if(!s)return reply({ok:false,error:'اختر تقييمًا من 1 إلى 5.'},400);
+ const ip=request.headers.get('CF-Connecting-IP')||'unknown';
+ if(!await attempt(db,'camp-survey-public:'+ip,30))return reply(blank(),429);
+ const id='CS-'+crypto.randomUUID(),now=new Date().toISOString();
+ await db.prepare(`INSERT INTO camp_survey(id,kind,name,rating,liked,improve,created_by,created_at)
+  VALUES(?,?,?,?,?,?,?,?)`).bind(id,'student',s.name,s.rating,s.liked,s.improve,'public',now).run();
+ return reply({ok:true,id});
+}
+export async function campSnapshotCreate(db,ctx,body,reply){
+ if(!isCampManager(ctx.actor))return reply(blank(),403);
+ const kind=body?.kind==='template'?'template':'archive';
+ const title=cleanText(body?.title,200)||(kind==='template'?'قالب فعالية':'أرشيف مخيم');
+ const payload=typeof body?.payload==='string'?body.payload:JSON.stringify(body?.payload||{});
+ if(payload.length>600000)return reply(blank(),413);
+ const id='CSN-'+crypto.randomUUID(),now=new Date().toISOString();
+ await db.batch([
+  db.prepare(`INSERT INTO camp_snapshots(id,kind,title,payload,created_by,created_by_name,created_at)
+   VALUES(?,?,?,?,?,?,?)`).bind(id,kind,title,payload,ctx.actor.id,ctx.actor.name,now),
+  campAudit(db,ctx.actor,'camp_snapshot',kind==='template'?'حفظ قالب فعالية':'أرشفة نسخة المخيم',
+   id,title,`حفظ ${kind==='template'?'قالب':'أرشيف'} «${title}» لبيانات المخيم.`,{kind})]);
+ return reply({ok:true,snapshot:{id,kind,title,createdByName:ctx.actor.name,createdAt:now}});
+}
+export async function campSnapshotGet(db,ctx,body,reply){
+ if(!isCampManager(ctx.actor))return reply(blank(),403);
+ const id=cleanText(body?.id,80);
+ const row=id&&await db.prepare('SELECT * FROM camp_snapshots WHERE id=?').bind(id).first();
+ if(!row)return reply(blank(),404);
+ let payload={};try{payload=JSON.parse(row.payload);}catch{}
+ return reply({ok:true,snapshot:{id:row.id,kind:row.kind,title:row.title,
+  createdByName:row.created_by_name,createdAt:row.created_at,payload}});
+}
+export async function campSnapshotDelete(db,ctx,body,reply){
+ if(!isCampManager(ctx.actor))return reply(blank(),403);
+ const id=cleanText(body?.id,80);
+ if(!id)return reply(blank(),404);
+ await db.prepare('DELETE FROM camp_snapshots WHERE id=?').bind(id).run();
+ return reply({ok:true,id});
+}
+export async function campExport(db,ctx,reply){
+ if(!isCampManager(ctx.actor))return reply(blank(),403);
+ const tables=['camp_student_links','camp_views','camp_notes','camp_covers',
+  'camp_overrides','camp_checklist','camp_survey','camp_snapshots'];
+ const out={exportedAt:new Date().toISOString(),exportedBy:ctx.actor.name,tables:{}};
+ for(const t of tables)
+  out.tables[t]=(await db.prepare(`SELECT * FROM ${t}`).all())?.results||[];
+ return reply({ok:true,export:out});
+}
+// Sheet sync preview: fetch Faisal's Google Sheet xlsx server-side (browser
+// CORS blocks it), parse general + staff-tasks cell values, return them so
+// the client can preview a diff before applying anything as overrides.
+export const CAMP_SHEET_ID='16wAx3DZqrok3QeB_2HnR036IcYfEvPR7Lna1vJZ2Dbc';
+async function unzipText(buf){
+ const view=new DataView(buf),files={};
+ let eocd=-1;
+ for(let i=buf.byteLength-22;i>=0;i--)
+  if(view.getUint32(i,true)===0x06054b50){eocd=i;break;}
+ if(eocd<0)throw new Error('bad zip');
+ let off=view.getUint32(eocd+16,true);
+ const count=view.getUint16(eocd+10,true);
+ for(let n=0;n<count;n++){
+  const method=view.getUint16(off+10,true);
+  const size=view.getUint32(off+20,true);
+  const nameLen=view.getUint16(off+28,true);
+  const extraLen=view.getUint16(off+30,true);
+  const commentLen=view.getUint16(off+32,true);
+  const localOff=view.getUint32(off+42,true);
+  const name=new TextDecoder().decode(new Uint8Array(buf,off+46,nameLen));
+  const lNameLen=view.getUint16(localOff+26,true);
+  const lExtraLen=view.getUint16(localOff+28,true);
+  const start=localOff+30+lNameLen+lExtraLen;
+  const raw=new Uint8Array(buf,start,size);
+  if(method===0)files[name]=new TextDecoder().decode(raw);
+  else if(method===8){
+   const stream=new Blob([raw]).stream()
+    .pipeThrough(new DecompressionStream('deflate-raw'));
+   files[name]=await new Response(stream).text();
+  }
+  off+=46+nameLen+extraLen+commentLen;
+ }
+ return files;
+}
+const xmlText=s=>String(s||'').replace(/<[^>]+>/g,'')
+ .replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"')
+ .replace(/&#39;|&apos;/g,"'").replace(/&amp;/g,'&');
+export function parseSheetValues(files,sheetNames){
+ const shared=[...(files['xl/sharedStrings.xml']||'')
+  .matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m=>xmlText(m[1]));
+ const workbook=files['xl/workbook.xml']||'';
+ const rels=files['xl/_rels/workbook.xml.rels']||'';
+ const relMap={};
+ for(const m of rels.matchAll(/Id="([^"]+)"[^>]*Target="([^"]+)"/g))
+  relMap[m[1]]=m[2].replace(/^\//,'').replace(/^xl\//,'');
+ const out={};
+ for(const m of workbook.matchAll(/<sheet[^>]*name="([^"]+)"[^>]*r:id="([^"]+)"/g)){
+  const [,name,rid]=m;
+  if(!sheetNames.includes(name))continue;
+  const target='xl/'+(relMap[rid]||'').replace(/^xl\//,'');
+  const xml=files[target]||files[relMap[rid]]||'';
+  const cells={};
+  for(const c of xml.matchAll(/<c r="([A-Z]+)(\d+)"([^>]*)>([\s\S]*?)<\/c>/g)){
+   const [,letters,rowNum,attrs,inner]=c;
+   let col=0;for(const ch of letters)col=col*26+(ch.charCodeAt(0)-64);
+   col-=1;
+   let value='';
+   const v=inner.match(/<v>([\s\S]*?)<\/v>/);
+   const is=inner.match(/<is>([\s\S]*?)<\/is>/);
+   if(/t="s"/.test(attrs)&&v)value=shared[Number(v[1])]??'';
+   else if(is)value=xmlText(is[1]);
+   else if(v)value=xmlText(v[1]);
+   if(value!=='')cells[(Number(rowNum)-1)+':'+col]=value;
+  }
+  out[name]=cells;
+ }
+ return out;
+}
+export async function campSheetPreview(db,ctx,reply){
+ if(!isCampManager(ctx.actor))return reply(blank(),403);
+ if(!await attempt(db,'camp-sheet:'+ctx.actor.id,20))return reply(blank(),429);
+ const res=await fetch(`https://docs.google.com/spreadsheets/d/${CAMP_SHEET_ID}/export?format=xlsx`);
+ if(!res.ok)return reply({ok:false,error:'تعذر جلب ملف الإكسل من قوقل.'},502);
+ const files=await unzipText(await res.arrayBuffer());
+ const sheets=parseSheetValues(files,['جدول الفعاليات','مهام الموظفين']);
+ if(!sheets['جدول الفعاليات'])
+  return reply({ok:false,error:'ما لقينا صفحة جدول الفعاليات بالملف.'},502);
+ return reply({ok:true,fetchedAt:new Date().toISOString(),
+  general:sheets['جدول الفعاليات']||{},tasks:sheets['مهام الموظفين']||{}});
 }

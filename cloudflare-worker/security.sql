@@ -78,3 +78,21 @@ CREATE TABLE IF NOT EXISTS camp_overrides (
  id INTEGER PRIMARY KEY CHECK (id = 1), payload TEXT NOT NULL,
  updated_by TEXT NOT NULL, updated_by_name TEXT NOT NULL, updated_at TEXT NOT NULL
 );
+-- Camp extra improvements (Faisal 2026-12-23 «نفّذ الجميع» round 2):
+-- pre-launch checklist, post-camp survey, archive/template snapshots.
+CREATE TABLE IF NOT EXISTS camp_checklist (
+ id TEXT PRIMARY KEY, label TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0,
+ done_by TEXT, done_by_name TEXT, sort INTEGER NOT NULL DEFAULT 0,
+ updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS camp_survey (
+ id TEXT PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL DEFAULT '',
+ rating INTEGER NOT NULL, liked TEXT NOT NULL DEFAULT '',
+ improve TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL DEFAULT '',
+ created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS camp_snapshots (
+ id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL,
+ payload TEXT NOT NULL, created_by TEXT NOT NULL,
+ created_by_name TEXT NOT NULL, created_at TEXT NOT NULL
+);

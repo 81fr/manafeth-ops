@@ -1,6 +1,6 @@
-import {CAMP} from './campData.js?v=2026.12.23-13';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-13';
-import {waMeLink} from './opsPlusLogic.js?v=2026.12.23-13';
+import {CAMP} from './campData.js?v=2026.12.23-14';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-14';
+import {waMeLink} from './opsPlusLogic.js?v=2026.12.23-14';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -561,6 +561,71 @@ export function campWhatsappText(person, general = CAMP.general) {
     ...rows.map((r) => `• ${r[0]}–${r[1]}: ${r[2]}${r[3] ? ' — ' + r[3] : ''}`),
     'المنصة: https://81fr.github.io/manafeth-ops/'].join('\n');
 }
+
+// ---- Camp extra improvements (Faisal 2026-12-23 round 2) -----------------
+export const CAMP_GATHER_AT = '2026-12-24T19:00:00+03:00';
+export const CAMP_DEPART_AT = '2026-12-24T19:30:00+03:00';
+export function countdownParts(targetIso, nowMs) {
+  const diff = new Date(targetIso).getTime() - nowMs;
+  if (diff <= 0) return {done: true, text: 'حان الوقت'};
+  const mins = Math.floor(diff / 60000);
+  const d = Math.floor(mins / 1440), hh = Math.floor(mins % 1440 / 60),
+    mm = mins % 60;
+  return {done: false, minutes: mins,
+    text: (d ? d + ' يوم و' : '') + hh + ' ساعة و' + mm + ' دقيقة'};
+}
+export function checklistProgress(items = []) {
+  const done = items.filter((x) => x.done).length;
+  return {done, total: items.length,
+    percent: items.length ? Math.round(done / items.length * 100) : 0};
+}
+export function surveySummary(rows = []) {
+  const by = (kind) => {
+    const list = rows.filter((r) => r.kind === kind);
+    return {count: list.length,
+      average: list.length
+        ? Math.round(list.reduce((a, r) => a + r.rating, 0) / list.length * 10) / 10
+        : 0};
+  };
+  return {staff: by('staff'), student: by('student'), total: rows.length};
+}
+// Stage manager (reference) for a person, with employee id for contact.
+export function stageManagerFor(person, general = CAMP.general) {
+  if (!person) return null;
+  const stages = stageManagers(general);
+  const keys = nameKeys(person.name);
+  const own = stages.find((x) => mentionsName(x.name, keys));
+  const cells = placedCells(general);
+  const mine = own || stages.find((stage) =>
+    cells.some((c) => c.row >= stage.rows[0] && c.row <= stage.rows[1] &&
+      c.col >= 2 && mentionsName(c.v, keys)) ||
+    normName(person.main).includes(normName(stage.label)));
+  if (!mine) return null;
+  const staff = CAMP.staff.find((x) => mentionsName(mine.name, nameKeys(x.name)));
+  return {label: mine.label, name: mine.name, emp: staff?.emp || null,
+    isSelf: !!own};
+}
+// Diff fetched sheet values vs currently displayed cells (placed row:col).
+export function sheetDiff(currentGrid, fetched = {}) {
+  const out = [];
+  for (const c of placedCells(currentGrid)) {
+    const key = c.row + ':' + c.col;
+    const next = fetched[key];
+    if (next === undefined) continue;
+    if (String(next).trim() !== String(c.v ?? '').trim())
+      out.push({key, from: String(c.v ?? ''), to: String(next)});
+  }
+  return out;
+}
+export function alertDue(rows, nowMinutes) {
+  const nn = nowNext(rows, nowMinutes);
+  if (!nn.next) return null;
+  const start = parseClock(nn.next[0]);
+  const inMin = start === null ? null : start - nowMinutes;
+  return inMin !== null && inMin > 0 && inMin <= 5
+    ? {row: nn.next, inMinutes: inMin} : null;
+}
+
 export {waMeLink};
 
 // Camp is a real section inside the platform (Faisal 2026-12-23: no popup):
@@ -608,6 +673,20 @@ export function createCamp(React, useOps, api) {
     const [highlight, setHighlight] = React.useState('');
     const [noteText, setNoteText] = React.useState('');
     const [noteStage, setNoteStage] = React.useState('');
+    const [checklist, setChecklist] = React.useState([]);
+    const [checkLabel, setCheckLabel] = React.useState('');
+    const [survey, setSurvey] = React.useState([]);
+    const [surveyForm, setSurveyForm] = React.useState(
+      {kind: 'staff', name: '', rating: 5, liked: '', improve: ''});
+    const [surveyDone, setSurveyDone] = React.useState('');
+    const [snapshots, setSnapshots] = React.useState([]);
+    const [syncDiff, setSyncDiff] = React.useState(null);
+    const [bigText, setBigText] = React.useState(() => {
+      try { return localStorage.getItem('camp-big-text') === '1'; } catch { return false; }});
+    const [alertOn, setAlertOn] = React.useState(() => {
+      try { return localStorage.getItem('camp-alert') === '1'; } catch { return false; }});
+    const [alertMsg, setAlertMsg] = React.useState('');
+    const alerted = React.useRef('');
     const [absentId, setAbsentId] = React.useState('');
     const [coverPeriod, setCoverPeriod] = React.useState(0);
     const [nowMin, setNowMin] = React.useState(() => {
@@ -632,6 +711,8 @@ export function createCamp(React, useOps, api) {
         setLinks(r.links || []); setOverrides(r.overrides || {});
         setNotes(r.notes || []); setCovers(r.covers || []);
         setViews(r.views || []); setPhones(r.phones || {});
+        setChecklist(r.checklist || []); setSurvey(r.survey || []);
+        setSnapshots(r.snapshots || []);
         try { localStorage.setItem('camp-offline-v1', JSON.stringify(
           {links: r.links, overrides: r.overrides, notes: r.notes,
            covers: r.covers, at: Date.now()})); } catch {}
@@ -648,6 +729,26 @@ export function createCamp(React, useOps, api) {
       return () => { live = false; clearInterval(t); };
     }, []);
     React.useEffect(() => { setZoom(null); }, [tab, pickedId]);
+    // تنبيه قبل الفترة بـ5 دقائق (داخل المنصة + إشعار متصفح إن سُمح).
+    React.useEffect(() => {
+      if (!alertOn) return;
+      const mine = campPersonFor(currentUser?.employeeId, currentUser?.name);
+      if (!mine) return;
+      const due = alertDue(personalRows(mine,
+        applyOverrides(CAMP.general, overrides.general)), nowMin);
+      if (!due) return;
+      const key = due.row[0] + '|' + due.row[2];
+      if (alerted.current === key) return;
+      alerted.current = key;
+      const msg = `⏰ بعد ${due.inMinutes} دقائق: ${due.row[2]}` +
+        (due.row[3] ? ' — 📍 ' + due.row[3] : '');
+      setAlertMsg(msg);
+      try {
+        if (typeof Notification !== 'undefined' &&
+            Notification.permission === 'granted')
+          new Notification('مخيم تراؤف الشتوي', {body: msg});
+      } catch {}
+    }, [alertOn, nowMin, overrides]);
     React.useEffect(() => {
       const el = boxRef.current;
       if (!el) return;
@@ -760,7 +861,7 @@ export function createCamp(React, useOps, api) {
     const naturalW = Math.max(...grids.map((g) =>
       g.widths.reduce((a, b) => a + b, 0) * 7), 1);
     const fit = boxW ? Math.min(1, boxW / naturalW) : 1;
-    const scale = zoom ?? fit;
+    const scale = (zoom ?? fit) * (bigText ? 1.3 : 1);
     const setScale = (v) => setZoom(Math.min(2, Math.max(fit, v)));
 
     const placed = tab === 'general' ? placedCells(generalGrid)
@@ -869,7 +970,9 @@ export function createCamp(React, useOps, api) {
     return h('section', {className: 'camp-page', dir: 'rtl',
       'aria-label': 'مخيم تراؤف الشتوي',
       style: {background: '#fff', borderRadius: 16, padding: 14,
-        boxSizing: 'border-box', fontFamily: FONT, maxWidth: '100%'}},
+        boxSizing: 'border-box', fontFamily: FONT, maxWidth: '100%',
+        ...(bigText ? {color: '#000', fontSize: 19, fontWeight: 700,
+          filter: 'contrast(1.25)'} : {})}},
       h('div', {className: 'camp-head', style: {display: 'flex', flexWrap: 'wrap',
         gap: 8, alignItems: 'center', marginBottom: 12}},
         h('strong', {className: 'camp-title',
@@ -903,6 +1006,35 @@ export function createCamp(React, useOps, api) {
         manager && btn('👀 من شيّك؟', () => setTab('views'), tab === 'views'),
         manager && btn('🩹 تغطية غياب', () => setTab('cover'), tab === 'cover'),
         manager && btn('📝 ملاحظات', () => setTab('notes'), tab === 'notes'),
+        manager && btn('✅ قائمة التحقق', () => setTab('checklist'), tab === 'checklist'),
+        btn('⭐ استبيان التقييم', () => setTab('survey'), tab === 'survey'),
+        manager && btn('🗄️ أرشيف وقوالب', () => setTab('archive'), tab === 'archive'),
+        manager && btn('🔄 مزامنة الإكسل', () => setTab('sync'), tab === 'sync'),
+        btn(bigText ? '🔎 خط عادي' : '🔎 خط كبير وتباين عالٍ', () => {
+          const next = !bigText; setBigText(next);
+          try { localStorage.setItem('camp-big-text', next ? '1' : '0'); } catch {}
+        }, bigText),
+        btn(alertOn ? '🔔 التنبيه مفعّل' : '🔔 تنبيه قبل الفترة', async () => {
+          const next = !alertOn; setAlertOn(next);
+          try { localStorage.setItem('camp-alert', next ? '1' : '0'); } catch {}
+          if (next) {
+            try { await Notification?.requestPermission?.(); } catch {}
+            setAlertMsg('🔔 بننبهك قبل فترتك الجاية بـ5 دقائق.');
+          } else setAlertMsg('');
+        }, alertOn),
+        manager && btn('⬇️ تصدير كامل', act(async () => {
+          const r = await api.request('/api/camp/export');
+          if (!r?.ok) { setLinkError(r?.error || 'تعذر التصدير.'); return; }
+          const blob = new Blob([JSON.stringify(
+            {...r.export, camp: {title: CAMP.title, date: CAMP.date,
+              periods: CAMP.periods, times: CAMP.times, staff: CAMP.staff}},
+            null, 2)], {type: 'application/json'});
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url; a.download = 'نسخة-مخيم-تراؤف-الكاملة.json';
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+        })),
         manager && btn(editMode ? '✏️ إيقاف التعديل' : '✏️ تعديل البيانات',
           () => setEditMode(!editMode), editMode),
         manager && btn('🖨️ طباعة جداول الكل', () => printGrids(
@@ -925,6 +1057,19 @@ export function createCamp(React, useOps, api) {
       offline && h('p', {style: {background: '#fff3bf', borderRadius: 10,
         padding: '8px 12px', color: NAVY, fontWeight: 700}},
         '📴 أنت دون اتصال — يعرض آخر نسخة محفوظة من جداول المخيم على جهازك.'),
+      alertMsg && h('div', {role: 'alert', style: {background: YELLOW,
+        color: NAVY, borderRadius: 12, padding: '10px 14px', marginBottom: 12,
+        fontWeight: 900}}, alertMsg,
+        h('button', {type: 'button', onClick: () => setAlertMsg(''),
+          style: {marginInlineStart: 10, border: 'none', background: 'none',
+            cursor: 'pointer', fontWeight: 900, color: NAVY}}, '×')),
+      h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: 16,
+        background: SKY, color: NAVY, borderRadius: 12, padding: '10px 14px',
+        marginBottom: 12, fontWeight: 900}},
+        h('span', null, '🚌 التجمع للحافلات (7:00 م): ',
+          countdownParts(CAMP_GATHER_AT, Date.now()).text),
+        h('span', null, '🏁 المغادرة (7:30 م): ',
+          countdownParts(CAMP_DEPART_AT, Date.now()).text)),
       h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: 8,
         alignItems: 'center', marginBottom: 12}},
         h('input', {value: query, placeholder: '🔎 ابحث عن طالب أو فعالية أو مكان…',
@@ -980,7 +1125,234 @@ export function createCamp(React, useOps, api) {
           lines.map((l, i) => h('span', {key: i,
             style: i === 0 && nn.current ? {color: YELLOW} : {}}, l))) : null;
       })(),
-      tab === 'views' && manager ? h('div', null,
+      personal && person && (() => {
+        const ref = stageManagerFor(person, generalGrid);
+        if (!ref || ref.isSelf) return null;
+        const phone = ref.emp ? phones[ref.emp] : null;
+        const linkStyle = {minHeight: 44, padding: '8px 16px', borderRadius: 10,
+          fontWeight: 900, fontFamily: FONT, textDecoration: 'none',
+          display: 'inline-flex', alignItems: 'center'};
+        return h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: 8,
+          alignItems: 'center', marginBottom: 12}},
+          h('strong', {style: {color: NAVY}},
+            '📞 مسؤول مرحلتك (' + ref.label + '): ' + ref.name),
+          phone
+            ? [h('a', {key: 'tel', href: 'tel:+' +
+                  String(phone).replace(/\D/g, '').replace(/^0/, '966'),
+                style: {...linkStyle, background: NAVY, color: YELLOW}},
+                '📞 اتصال'),
+               h('a', {key: 'wa', href: waMeLink(phone,
+                  'السلام عليكم، أنا ' + person.name + ' من مخيم تراؤف الشتوي.'),
+                target: '_blank', rel: 'noreferrer',
+                style: {...linkStyle, background: '#25D366', color: '#07351b'}},
+                '💬 واتساب')]
+            : h('span', {style: {color: NAVY, fontWeight: 700}},
+                '(لا رقم مسجل له بالمنصة بعد)'));
+      })(),
+      tab === 'checklist' && manager ? (() => {
+        const prog = checklistProgress(checklist);
+        return h('div', null,
+          h('h3', {style: {color: NAVY}}, '✅ قائمة تحقق قبل الانطلاق — ',
+            prog.done + '/' + prog.total + ' (' + prog.percent + '٪)'),
+          h('div', {style: {background: SAND, borderRadius: 999, height: 18,
+            overflow: 'hidden', marginBottom: 12}},
+            h('div', {style: {background: '#2f9e44', height: '100%',
+              width: prog.percent + '%'}})),
+          checklist.map((item) => h('div', {key: item.id,
+            style: {display: 'flex', flexWrap: 'wrap', gap: 8,
+              alignItems: 'center', background: item.done ? '#e6f4ea' : CREAM,
+              borderRadius: 10, padding: '8px 12px', marginBottom: 8}},
+            h('button', {type: 'button', disabled: busy,
+              'aria-label': (item.done ? 'إلغاء إنجاز ' : 'إنجاز ') + item.label,
+              onClick: act(async () => {
+                const r = await api.request('/api/camp/checklist/toggle',
+                  {id: item.id, done: !item.done});
+                if (r?.ok) setChecklist((prev) => prev.map((x) =>
+                  x.id === item.id ? {...x, done: r.done, doneByName: r.doneByName} : x));
+                else setLinkError(r?.error || 'تعذر الحفظ.');
+              }),
+              style: {minHeight: 44, minWidth: 44, borderRadius: 10,
+                border: `1.5px solid ${NAVY}`, cursor: 'pointer',
+                background: item.done ? '#2f9e44' : '#fff',
+                color: item.done ? '#fff' : NAVY, fontWeight: 900, fontSize: 18}},
+              item.done ? '✓' : '○'),
+            h('strong', {style: {color: NAVY,
+              textDecoration: item.done ? 'line-through' : 'none'}}, item.label),
+            item.doneByName && h('small', null, 'أنجزه ' + item.doneByName),
+            btn('حذف', act(async () => {
+              const r = await api.request('/api/camp/checklist/delete', {id: item.id});
+              if (r?.ok) setChecklist((prev) => prev.filter((x) => x.id !== item.id));
+            })))),
+          h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: 8}},
+            h('input', {value: checkLabel, placeholder: 'بند جديد…',
+              'aria-label': 'بند تحقق جديد',
+              onChange: (e) => setCheckLabel(e.target.value),
+              style: {minHeight: 44, padding: '8px 12px', borderRadius: 10,
+                fontSize: 16, border: `1.5px solid ${NAVY}`, fontFamily: FONT,
+                flex: '1 1 220px', minWidth: 0}}),
+            btn('إضافة بند', act(async () => {
+              const r = await api.request('/api/camp/checklist', {label: checkLabel});
+              if (r?.ok) { setChecklist((prev) => [...prev, r.item]); setCheckLabel(''); }
+              else setLinkError(r?.error || 'تعذرت الإضافة.');
+            }), true)));
+      })()
+      : tab === 'survey' ? (() => {
+        const sum = surveySummary(survey);
+        const field = (label, key, ph) => h('label',
+          {style: {display: 'block', marginBottom: 10, color: NAVY, fontWeight: 800}},
+          label,
+          h('input', {value: surveyForm[key], placeholder: ph,
+            onChange: (e) => setSurveyForm({...surveyForm, [key]: e.target.value}),
+            style: {display: 'block', width: '100%', boxSizing: 'border-box',
+              minHeight: 44, padding: '8px 12px', borderRadius: 10, fontSize: 16,
+              border: `1.5px solid ${NAVY}`, fontFamily: FONT, marginTop: 4}}));
+        return h('div', null,
+          h('h3', {style: {color: NAVY}}, '⭐ استبيان تقييم مخيم تراؤف الشتوي'),
+          h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: 8,
+            marginBottom: 12}},
+            btn('أنا موظف', () => setSurveyForm({...surveyForm, kind: 'staff'}),
+              surveyForm.kind === 'staff'),
+            btn('أنا طالب', () => setSurveyForm({...surveyForm, kind: 'student'}),
+              surveyForm.kind === 'student')),
+          field('اسمك (اختياري)', 'name', 'الاسم…'),
+          h('div', {style: {marginBottom: 12}},
+            h('strong', {style: {color: NAVY}}, 'تقييمك للمخيم: '),
+            [1, 2, 3, 4, 5].map((n) => h('button', {key: n, type: 'button',
+              'aria-label': 'تقييم ' + n + ' من 5',
+              onClick: () => setSurveyForm({...surveyForm, rating: n}),
+              style: {border: 'none', background: 'none', cursor: 'pointer',
+                fontSize: 34, padding: 2,
+                filter: n <= surveyForm.rating ? 'none' : 'grayscale(1) opacity(.35)'}},
+              '⭐'))),
+          field('أجمل شيء بالمخيم؟', 'liked', 'اكتب هنا…'),
+          field('وش نطوّر المرة الجاية؟', 'improve', 'اكتب هنا…'),
+          btn('إرسال التقييم', act(async () => {
+            const r = await api.request('/api/camp/survey', surveyForm);
+            if (r?.ok) {
+              setSurveyDone('🎉 وصل تقييمك، شاكرين لك!');
+              setSurveyForm({kind: surveyForm.kind, name: '', rating: 5,
+                liked: '', improve: ''});
+              if (manager) setSurvey((prev) => [{id: r.id, ...surveyForm,
+                createdAt: new Date().toISOString()}, ...prev]);
+            } else setLinkError(r?.error || 'تعذر الإرسال.');
+          }), true),
+          surveyDone && h('p', {style: {color: '#2f9e44', fontWeight: 900}}, surveyDone),
+          h('p', {style: {color: NAVY, fontWeight: 700}},
+            'رابط تقييم الطلاب دون تسجيل دخول: ',
+            h('a', {href: 'https://81fr.github.io/manafeth-ops/camp-survey.html',
+              target: '_blank', rel: 'noreferrer'},
+              '81fr.github.io/manafeth-ops/camp-survey.html')),
+          manager && h('div', null,
+            h('h4', {style: {color: NAVY}}, 'نتائج التقييم (للمديرين)'),
+            h('p', {style: {fontWeight: 800, color: NAVY}},
+              `الموظفون: ${sum.staff.count} رد، متوسط ${sum.staff.average}⭐ — ` +
+              `الطلاب: ${sum.student.count} رد، متوسط ${sum.student.average}⭐`),
+            survey.map((r) => h('p', {key: r.id,
+              style: {background: CREAM, borderRadius: 10, padding: '8px 12px',
+                color: NAVY}},
+              (r.kind === 'student' ? '🎓 طالب' : '👤 موظف') + ' ' +
+              (r.name || '') + ' — ' + r.rating + '⭐',
+              r.liked && h('small', {style: {display: 'block'}}, 'أعجبه: ' + r.liked),
+              r.improve && h('small', {style: {display: 'block'}},
+                'يطوّر: ' + r.improve)))));
+      })()
+      : tab === 'archive' && manager ? h('div', null,
+        h('h3', {style: {color: NAVY}}, '🗄️ أرشيف نسخة المخيم وقوالب الفعاليات'),
+        h('div', {style: {display: 'flex', flexWrap: 'wrap', gap: 8,
+          marginBottom: 12}},
+          btn('📸 أرشفة النسخة الحالية', act(async () => {
+            const r = await api.request('/api/camp/snapshots', {kind: 'archive',
+              title: 'أرشيف ' + CAMP.title + ' — ' + CAMP.date,
+              payload: {campDate: CAMP.date, overrides, links, notes, covers,
+                checklist, views, archivedAt: new Date().toISOString()}});
+            if (r?.ok) setSnapshots((prev) => [r.snapshot, ...prev]);
+            else setLinkError(r?.error || 'تعذرت الأرشفة.');
+          }), true),
+          btn('🧩 حفظ كقالب فعالية', act(async () => {
+            const title = window.prompt('اسم القالب:', 'قالب مخيم تراؤف');
+            if (!title) return;
+            const r = await api.request('/api/camp/snapshots', {kind: 'template',
+              title, payload: {campDate: CAMP.date, overrides,
+                checklist: checklist.map((x) => x.label),
+                savedAt: new Date().toISOString()}});
+            if (r?.ok) setSnapshots((prev) => [r.snapshot, ...prev]);
+            else setLinkError(r?.error || 'تعذر حفظ القالب.');
+          }))),
+        snapshots.length ? snapshots.map((sn) => h('p', {key: sn.id,
+          style: {background: CREAM, borderRadius: 10, padding: '8px 12px',
+            color: NAVY, fontWeight: 700}},
+          (sn.kind === 'template' ? '🧩 قالب: ' : '📸 أرشيف: ') + sn.title,
+          h('small', {style: {display: 'block', fontWeight: 400}},
+            sn.createdByName + ' — ' +
+            new Date(sn.createdAt).toLocaleString('ar-SA')),
+          btn(sn.kind === 'template' ? 'تطبيق القالب' : 'تنزيل الأرشيف',
+            act(async () => {
+              const r = await api.request('/api/camp/snapshots/get', {id: sn.id});
+              if (!r?.ok) { setLinkError(r?.error || 'تعذر الجلب.'); return; }
+              if (sn.kind === 'template') {
+                if (!window.confirm('تطبيق القالب يبدّل تعديلات بيانات المخيم الحالية بتعديلات القالب. متأكد؟')) return;
+                const applied = await api.request('/api/camp/overrides',
+                  {overrides: r.snapshot.payload?.overrides || {}});
+                if (applied?.ok) {
+                  setOverrides(applied.overrides || {});
+                  setAlertMsg('🧩 طُبّق القالب: ' + sn.title +
+                    ' — عدّل التاريخ والمهام من «تعديل البيانات».');
+                } else setLinkError(applied?.error || 'تعذر تطبيق القالب.');
+              } else {
+                const blob = new Blob([JSON.stringify(r.snapshot, null, 2)],
+                  {type: 'application/json'});
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url; a.download = sn.title + '.json';
+                document.body.appendChild(a); a.click(); a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 4000);
+              }
+            })),
+          ' ',
+          btn('حذف', act(async () => {
+            const r = await api.request('/api/camp/snapshots/delete', {id: sn.id});
+            if (r?.ok) setSnapshots((prev) => prev.filter((x) => x.id !== sn.id));
+          }))))
+          : h('p', {style: {color: NAVY, fontWeight: 700}}, 'لا أرشيف ولا قوالب بعد.'))
+      : tab === 'sync' && manager ? h('div', null,
+        h('h3', {style: {color: NAVY}}, '🔄 مزامنة ملف الإكسل'),
+        h('p', {style: {color: NAVY, fontWeight: 700}},
+          'يجلب أحدث نسخة من ملف جدول المخيم بقوقل ويعرض الفروقات عن المعروض حاليًا، وما ينطبق شيء إلا بعد تأكيدك — حتى لا تنمسح تعديلات المنصة دون قصد.'),
+        btn('جلب أحدث نسخة ومعاينة الفروقات', act(async () => {
+          const r = await api.request('/api/camp/sheet-preview', {});
+          if (!r?.ok) { setLinkError(r?.error || 'تعذرت المزامنة.'); return; }
+          setSyncDiff({fetchedAt: r.fetchedAt,
+            general: sheetDiff(generalGrid, r.general),
+            tasks: sheetDiff(tasksGrid, r.tasks),
+            raw: {general: r.general, tasks: r.tasks}});
+        }), true),
+        syncDiff && h('div', null,
+          h('p', {style: {fontWeight: 900, color: NAVY}},
+            'فروقات الجدول العام: ' + syncDiff.general.length +
+            ' — مهام الموظفين: ' + syncDiff.tasks.length),
+          [...syncDiff.general.map((d) => ({...d, sheet: 'العام'})),
+           ...syncDiff.tasks.map((d) => ({...d, sheet: 'المهام'}))]
+            .slice(0, 60).map((d, i) => h('p', {key: i,
+              style: {background: '#fff3bf', borderRadius: 10,
+                padding: '8px 12px', color: NAVY}},
+              d.sheet + ' ' + d.key + ': «' + (d.from || 'فارغ') +
+              '» ← «' + d.to + '»')),
+          (syncDiff.general.length + syncDiff.tasks.length) > 0 &&
+            btn('تطبيق الفروقات على المنصة', act(async () => {
+              const next = {general: {...(overrides.general || {})},
+                tasks: {...(overrides.tasks || {})}};
+              for (const d of syncDiff.general) next.general[d.key] = d.to;
+              for (const d of syncDiff.tasks) next.tasks[d.key] = d.to;
+              const r = await api.request('/api/camp/overrides', {overrides: next});
+              if (r?.ok) {
+                setOverrides(r.overrides || next); setSyncDiff(null);
+                setAlertMsg('🔄 طُبّقت فروقات ملف الإكسل على المنصة.');
+              } else setLinkError(r?.error || 'تعذر التطبيق.');
+            }), true),
+          (syncDiff.general.length + syncDiff.tasks.length) === 0 &&
+            h('p', {style: {color: '#2f9e44', fontWeight: 900}},
+              '✅ المنصة مطابقة لملف الإكسل، لا فروقات.')))
+      : tab === 'views' && manager ? h('div', null,
         h('h3', {style: {color: NAVY}}, '👀 من فتح قسم المخيم وشيّك جدوله؟'),
         h('p', {style: {fontWeight: 800, color: '#2f9e44'}},
           'شيّكوا (', views.length, '): ',

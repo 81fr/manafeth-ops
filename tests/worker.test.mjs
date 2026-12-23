@@ -470,3 +470,33 @@ test('camp improvements: views, attendance, notes, covers, overrides scoped',asy
  assert.equal(boot2.body.notes.length,0); // notes are managers-only
  assert.equal(boot2.body.covers.length,1);
 });
+
+test('camp round 2: checklist, survey, snapshots, export scoped',async()=>{
+ const {request,enroll}=fixture();
+ const head=await enroll('EMP-30'); // Fahad, department head
+ const staff=await enroll('EMP-20');
+ const boot=await request('camp/bootstrap',null,head.token);
+ assert.equal(boot.status,200);
+ assert.ok(boot.body.checklist.length>=8); // seeded
+ const item=boot.body.checklist[0];
+ assert.equal((await request('camp/checklist/toggle',{id:item.id,done:true},staff.token)).status,403);
+ const tog=await request('camp/checklist/toggle',{id:item.id,done:true},head.token);
+ assert.equal(tog.body.done,true);
+ assert.equal((await request('camp/survey',{kind:'staff',rating:9},staff.token)).status,400);
+ assert.equal((await request('camp/survey',{kind:'staff',rating:5,liked:'التنظيم'},staff.token)).status,200);
+ const pub=await request('camp/survey-public',{name:'طالب',rating:4});
+ assert.equal(pub.status,200);
+ const boot2=await request('camp/bootstrap',null,head.token);
+ assert.equal(boot2.body.survey.length,2);
+ assert.equal((await request('camp/bootstrap',null,staff.token)).body.survey.length,0);
+ assert.equal((await request('camp/snapshots',{kind:'archive',title:'أرشيف',payload:{a:1}},staff.token)).status,403);
+ const snap=await request('camp/snapshots',{kind:'template',title:'قالب',payload:{overrides:{}}},head.token);
+ assert.equal(snap.status,200);
+ const got=await request('camp/snapshots/get',{id:snap.body.snapshot.id},head.token);
+ assert.equal(got.body.snapshot.title,'قالب');
+ assert.equal((await request('camp/export',null,staff.token)).status,403);
+ const exp=await request('camp/export',null,head.token);
+ assert.equal(exp.status,200);
+ assert.ok(exp.body.export.tables.camp_survey.length>=2);
+ assert.equal((await request('camp/sheet-preview',{},staff.token)).status,403);
+});
