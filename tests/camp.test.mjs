@@ -130,3 +130,20 @@ test('personal reference is the stage manager, not the event manager', () => {
   const head = personalGrid(campForEmployee('EMP-01')).rows[3].cells[0].v;
   assert.match(head, /مرجعيتك: مسؤول المرحلة: فيصل كساب/);
 });
+
+import {CAMP_STAGES, stageGrids} from '../src/timetable/camp.js';
+test('all workbook sheets present; stage view = stage table + detail', () => {
+  assert.deepEqual(Object.keys(CAMP.sheets).sort(), [
+    'جدول الأولية', 'جدول الثانوي', 'جدول العليا', 'جدول المتوسط',
+    'تفصيل الابتدائي', 'تفصيل الثانوي', 'تفصيل المتوسط', 'مهام الموظفين'].sort());
+  assert.equal(CAMP.sheets['مهام الموظفين'].rows.length, 44);
+  for (const stage of CAMP_STAGES) {
+    const grids = stageGrids(stage.id);
+    assert.equal(grids.length, stage.sheets.length + 1, stage.id);
+    assert.match(grids[0].rows[0].cells[0].v, /الدليل التنفيذي/);
+    assert.match(JSON.stringify(grids), /توزيع الطلاب والمشرفين/, stage.id);
+  }
+  // Word draft is formatting only: its proposed counts are not in the data.
+  assert.ok(!JSON.stringify(CAMP).includes('حضور وتشجيع مسابقة الحلى'));
+  assert.ok(!('wordMiddle' in CAMP));
+});
