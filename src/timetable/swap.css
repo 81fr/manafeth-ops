@@ -57,5 +57,7 @@
   .camp-head .camp-btn{flex:1 1 28%}
   .camp-picker{flex:1 1 100%;max-width:none!important;width:100%}
   .camp-hint{display:block}
+  .camp-personal{min-width:0!important}
+  .camp-personal td{padding:4px!important;font-size:11px!important;word-break:break-word}
 }
 @media print{.camp-dialog{display:none!important}}
