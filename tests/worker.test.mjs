@@ -440,3 +440,33 @@ test('camp student links: department heads write, staff read, others denied',asy
  const audits=db.prepare("SELECT payload FROM audit_logs WHERE payload LIKE '%camp_student_link%'").all();
  assert.equal(audits.length,2);
 });
+
+test('camp improvements: views, attendance, notes, covers, overrides scoped',async()=>{
+ const {request,enroll}=fixture();
+ const head=await enroll('EMP-31'); // Saad, department head
+ const staff=await enroll('EMP-20');
+ assert.equal((await request('camp/view',{},staff.token)).status,200);
+ assert.equal((await request('camp/bootstrap',null,staff.token)).body.views.length,0);
+ const boot=await request('camp/bootstrap',null,head.token);
+ assert.equal(boot.status,200); assert.equal(boot.body.views.length,1);
+ assert.equal(boot.body.views[0].employeeId,'EMP-20');
+ const added=await request('camp/student-links',
+  {activityKey:'5:4',activityTitle:'استقبال',studentName:'طالب حاضر'},head.token);
+ assert.equal((await request('camp/attendance',{id:added.body.link.id,present:true},staff.token)).status,403);
+ const att=await request('camp/attendance',{id:added.body.link.id,present:true},head.token);
+ assert.equal(att.body.present,true);
+ assert.equal((await request('camp/notes',{body:'ملاحظة'},staff.token)).status,403);
+ const note=await request('camp/notes',{body:'ازدحام عند البوابة',stage:'الابتدائي'},head.token);
+ assert.equal(note.status,200);
+ const cover=await request('camp/covers',
+  {absentId:'EMP-20',coverId:'EMP-18',period:'الاستقبال'},head.token);
+ assert.equal(cover.status,200);
+ assert.equal((await request('camp/overrides',{overrides:{general:{'2:0':'x'}}},staff.token)).status,403);
+ const ov=await request('camp/overrides',{overrides:{general:{'2:0':'مسؤول الفعالية: معدّل'}}},head.token);
+ assert.equal(ov.status,200);
+ const boot2=await request('camp/bootstrap',null,staff.token);
+ assert.equal(boot2.body.overrides.general['2:0'],'مسؤول الفعالية: معدّل');
+ assert.equal(boot2.body.links[0].present,true);
+ assert.equal(boot2.body.notes.length,0); // notes are managers-only
+ assert.equal(boot2.body.covers.length,1);
+});

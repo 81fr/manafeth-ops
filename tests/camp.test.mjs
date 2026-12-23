@@ -176,3 +176,23 @@ test('time/period header rows detected in every camp table; print repeats them',
   assert.match(css, /\.camp-sticky-head\{position:sticky/);
   assert.match(js, /thead\{display:table-header-group\}/);
 });
+
+import {nowNext, parseClock, applyOverrides, searchCamp, coverSuggestions,
+  attendanceCounts, campWhatsappText} from '../src/timetable/camp.js';
+test('camp improvements: now/next, overrides, search, cover, counts, whatsapp', () => {
+  const rows = personalRows(campForEmployee('EMP-38'));
+  const nn = nowNext(rows, parseClock('3:30 م'));
+  assert.match(nn.current[2], /متابعة الأولية/);
+  assert.ok(nn.next);
+  assert.equal(nowNext(rows, parseClock('1:00 م')).current, null);
+  const edited = applyOverrides(CAMP.general, {'2:0': 'مسؤول الفعالية: اختبار'});
+  assert.equal(edited.rows[2].cells[0].v, 'مسؤول الفعالية: اختبار');
+  assert.notEqual(CAMP.general.rows[2].cells[0].v, 'مسؤول الفعالية: اختبار');
+  assert.ok(searchCamp('مبارك', [{studentName: 'طالب مبارك', activityKey: '5:4',
+    activityTitle: 'x'}]).some((r) => r.kind === 'طالب'));
+  assert.ok(coverSuggestions('EMP-01', 2).length > 0);
+  assert.deepEqual(attendanceCounts([
+    {activityKey: '5:4', present: true}, {activityKey: '5:4', present: false}]),
+    {'5:4': {registered: 2, present: 1}});
+  assert.match(campWhatsappText(campForEmployee('EMP-38')), /مخيم تراؤف الشتوي/);
+});

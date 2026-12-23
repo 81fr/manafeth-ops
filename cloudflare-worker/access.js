@@ -611,11 +611,11 @@ const isCampManager=actor=>CAMP_MANAGERS.includes(actor?.id);
 const cleanText=(v,max)=>typeof v==='string'?v.replace(/\s+/g,' ').trim().slice(0,max):'';
 export async function campStudentLinks(db,ctx,reply){
  const rows=await db.prepare(`SELECT id,activity_key,activity_title,student_id,student_name,
-  added_by,added_by_name,created_at FROM camp_student_links ORDER BY created_at`).all();
+  added_by,added_by_name,created_at,present FROM camp_student_links ORDER BY created_at`).all();
  return reply({ok:true,canManage:isCampManager(ctx.actor),
   links:(rows?.results||[]).map(r=>({id:r.id,activityKey:r.activity_key,
    activityTitle:r.activity_title,studentId:r.student_id,studentName:r.student_name,
-   addedBy:r.added_by,addedByName:r.added_by_name,createdAt:r.created_at}))});
+   addedBy:r.added_by,addedByName:r.added_by_name,createdAt:r.created_at,present:!!r.present}))});
 }
 export async function campStudentSearch(db,ctx,query,reply){
  if(!isCampManager(ctx.actor))return reply(blank(),403);
@@ -649,7 +649,7 @@ export async function campStudentAdd(db,ctx,body,reply){
    .bind(log.id,log.timestamp,JSON.stringify(log))]);
  if(write.meta.changes!==1||logged.meta.changes!==1)return reply(blank(),409);
  return reply({ok:true,link:{id,activityKey,activityTitle,studentId,studentName,
-  addedBy:actor.id,addedByName:actor.name,createdAt:now}});
+  addedBy:actor.id,addedByName:actor.name,createdAt:now,present:false}});
 }
 export async function campStudentDelete(db,ctx,body,reply){
  const {actor}=ctx;
@@ -666,4 +666,137 @@ export async function campStudentDelete(db,ctx,body,reply){
    .bind(log.id,log.timestamp,JSON.stringify(log))]);
  if(write.meta.changes!==1||logged.meta.changes!==1)return reply(blank(),409);
  return reply({ok:true,id});
+}
+
+// ---- Camp improvements (Faisal 2026-12-23 «نفذ الجميع») ----
+const campAudit=(db,actor,type,action,id,title,summary,value)=>{
+ const log=auditEntry(actor,type,action,id,title,summary,value);
+ return db.prepare('INSERT INTO audit_logs(id,timestamp,payload) VALUES(?,?,?)')
+  .bind(log.id,log.timestamp,JSON.stringify(log));
+};
+export async function campView(db,ctx,reply){
+ const now=new Date().toISOString();
+ await db.prepare(`INSERT INTO camp_views(employee_id,employee_name,first_at,last_at,views)
+  VALUES(?,?,?,?,1) ON CONFLICT(employee_id) DO UPDATE SET
+  employee_name=excluded.employee_name,last_at=excluded.last_at,views=views+1`)
+  .bind(ctx.actor.id,ctx.actor.name,now,now).run();
+ return reply({ok:true});
+}
+export async function campBootstrap(db,ctx,reply){
+ const manager=isCampManager(ctx.actor);
+ const [links,ov,notes,covers,views,phones]=await Promise.all([
+  db.prepare(`SELECT id,activity_key,activity_title,student_id,student_name,
+   added_by,added_by_name,created_at,present FROM camp_student_links ORDER BY created_at`).all(),
+  db.prepare('SELECT payload,updated_by_name,updated_at FROM camp_overrides WHERE id=1').first(),
+  manager?db.prepare('SELECT * FROM camp_notes ORDER BY created_at DESC LIMIT 200').all():{results:[]},
+  db.prepare('SELECT * FROM camp_covers ORDER BY created_at').all(),
+  manager?db.prepare('SELECT * FROM camp_views ORDER BY last_at DESC').all():{results:[]},
+  manager?db.prepare('SELECT employee_id,phone FROM ops_auth WHERE phone IS NOT NULL').all():{results:[]}]);
+ let overrides={};
+ try{overrides=ov?.payload?JSON.parse(ov.payload):{};}catch{overrides={};}
+ return reply({ok:true,canManage:manager,
+  links:(links?.results||[]).map(r=>({id:r.id,activityKey:r.activity_key,
+   activityTitle:r.activity_title,studentId:r.student_id,studentName:r.student_name,
+   addedBy:r.added_by,addedByName:r.added_by_name,createdAt:r.created_at,present:!!r.present})),
+  overrides,overridesBy:ov?.updated_by_name||'',overridesAt:ov?.updated_at||'',
+  notes:(notes?.results||[]).map(r=>({id:r.id,body:r.body,stage:r.stage,
+   createdBy:r.created_by,createdByName:r.created_by_name,createdAt:r.created_at})),
+  covers:(covers?.results||[]).map(r=>({id:r.id,absentId:r.absent_id,absentName:r.absent_name,
+   period:r.period,coverId:r.cover_id,coverName:r.cover_name,
+   createdByName:r.created_by_name,createdAt:r.created_at})),
+  views:(views?.results||[]).map(r=>({employeeId:r.employee_id,employeeName:r.employee_name,
+   firstAt:r.first_at,lastAt:r.last_at,views:r.views})),
+  phones:Object.fromEntries((phones?.results||[]).map(r=>[r.employee_id,r.phone]))});
+}
+export async function campAttendance(db,ctx,body,reply){
+ if(!isCampManager(ctx.actor))return reply(blank(),403);
+ const id=cleanText(body?.id,80),present=body?.present?1:0;
+ const row=id&&await db.prepare('SELECT * FROM camp_student_links WHERE id=?').bind(id).first();
+ if(!row)return reply(blank(),404);
+ const [write]=await db.batch([
+  db.prepare('UPDATE camp_student_links SET present=? WHERE id=?').bind(present,id),
+  campAudit(db,ctx.actor,'camp_attendance',present?'تحضير طالب بالمخيم':'إلغاء تحضير طالب بالمخيم',
+   id,row.activity_title,`${present?'حضّر':'ألغى تحضير'} الطالب ${row.student_name} في «${row.activity_title}».`,
+   {activityKey:row.activity_key,studentName:row.student_name,present:!!present})]);
+ if(write.meta.changes!==1)return reply(blank(),409);
+ return reply({ok:true,id,present:!!present});
+}
+export async function campNoteAdd(db,ctx,body,reply){
+ if(!isCampManager(ctx.actor))return reply(blank(),403);
+ const text=cleanText(body?.body,1000),stage=cleanText(body?.stage,40);
+ if(!text)return reply({ok:false,error:'اكتب الملاحظة أولًا.'},400);
+ if(!await attempt(db,'camp-note:'+ctx.actor.id,120))return reply(blank(),429);
+ const id='CN-'+crypto.randomUUID(),now=new Date().toISOString();
+ await db.batch([
+  db.prepare('INSERT INTO camp_notes(id,body,stage,created_by,created_by_name,created_at) VALUES(?,?,?,?,?,?)')
+   .bind(id,text,stage,ctx.actor.id,ctx.actor.name,now),
+  campAudit(db,ctx.actor,'camp_note','ملاحظة مخيم',id,stage||'المخيم',text,{stage})]);
+ return reply({ok:true,note:{id,body:text,stage,createdBy:ctx.actor.id,
+  createdByName:ctx.actor.name,createdAt:now}});
+}
+export async function campNoteDelete(db,ctx,body,reply){
+ if(!isCampManager(ctx.actor))return reply(blank(),403);
+ const id=cleanText(body?.id,80);
+ const row=id&&await db.prepare('SELECT * FROM camp_notes WHERE id=?').bind(id).first();
+ if(!row)return reply(blank(),404);
+ await db.batch([db.prepare('DELETE FROM camp_notes WHERE id=?').bind(id),
+  campAudit(db,ctx.actor,'camp_note','حذف ملاحظة مخيم',id,row.stage||'المخيم',row.body,{})]);
+ return reply({ok:true,id});
+}
+export async function campCoverAdd(db,ctx,body,reply){
+ if(!isCampManager(ctx.actor))return reply(blank(),403);
+ const absentId=cleanText(body?.absentId,20),coverId=cleanText(body?.coverId,20);
+ const period=cleanText(body?.period,80);
+ const absent=employee(ctx.state,absentId),cover=employee(ctx.state,coverId);
+ if(!absent||!cover||absentId===coverId||!period)
+  return reply({ok:false,error:'اختر الغائب والبديل والفترة.'},400);
+ const id='CC-'+crypto.randomUUID(),now=new Date().toISOString();
+ await db.batch([
+  db.prepare(`INSERT INTO camp_covers(id,absent_id,absent_name,period,cover_id,cover_name,
+   created_by,created_by_name,created_at) VALUES(?,?,?,?,?,?,?,?,?)`)
+   .bind(id,absentId,absent.name,period,coverId,cover.name,ctx.actor.id,ctx.actor.name,now),
+  campAudit(db,ctx.actor,'camp_cover','تغطية غياب بالمخيم',id,period,
+   `تغطية ${absent.name} في ${period} بواسطة ${cover.name}.`,{absentId,coverId,period})]);
+ return reply({ok:true,cover:{id,absentId,absentName:absent.name,period,coverId,
+  coverName:cover.name,createdByName:ctx.actor.name,createdAt:now}});
+}
+export async function campCoverDelete(db,ctx,body,reply){
+ if(!isCampManager(ctx.actor))return reply(blank(),403);
+ const id=cleanText(body?.id,80);
+ const row=id&&await db.prepare('SELECT * FROM camp_covers WHERE id=?').bind(id).first();
+ if(!row)return reply(blank(),404);
+ await db.batch([db.prepare('DELETE FROM camp_covers WHERE id=?').bind(id),
+  campAudit(db,ctx.actor,'camp_cover','حذف تغطية غياب بالمخيم',id,row.period,
+   `حذف تغطية ${row.absent_name} في ${row.period}.`,{})]);
+ return reply({ok:true,id});
+}
+export async function campOverridesSave(db,ctx,body,reply){
+ if(!isCampManager(ctx.actor))return reply(blank(),403);
+ const src=body?.overrides;
+ if(!src||typeof src!=='object'||Array.isArray(src))return reply(blank(),400);
+ const clean={};
+ for(const sheet of ['general','tasks']){
+  const cells=src[sheet];
+  if(cells===undefined)continue;
+  if(!cells||typeof cells!=='object'||Array.isArray(cells))return reply(blank(),400);
+  clean[sheet]={};
+  for(const [key,value] of Object.entries(cells)){
+   if(!/^\d{1,3}:\d{1,3}$/.test(key)||typeof value!=='string'||value.length>2000)
+    return reply(blank(),400);
+   clean[sheet][key]=value;
+  }
+  if(Object.keys(clean[sheet]).length>500)return reply(blank(),400);
+ }
+ const payload=JSON.stringify(clean);
+ if(payload.length>200000)return reply(blank(),413);
+ const now=new Date().toISOString();
+ await db.batch([
+  db.prepare(`INSERT INTO camp_overrides(id,payload,updated_by,updated_by_name,updated_at)
+   VALUES(1,?,?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,
+   updated_by=excluded.updated_by,updated_by_name=excluded.updated_by_name,
+   updated_at=excluded.updated_at`).bind(payload,ctx.actor.id,ctx.actor.name,now),
+  campAudit(db,ctx.actor,'camp_override','تعديل بيانات المخيم','camp_overrides','مخيم تراؤف الشتوي',
+   `عدّل بيانات المخيم (${Object.values(clean).reduce((a,c)=>a+Object.keys(c).length,0)} خلية).`,
+   {cells:Object.fromEntries(Object.entries(clean).map(([k,c])=>[k,Object.keys(c)]))})]);
+ return reply({ok:true,overrides:clean,overridesBy:ctx.actor.name,overridesAt:now});
 }

@@ -52,7 +52,29 @@ CREATE INDEX IF NOT EXISTS ops_reset_token_employee
 CREATE TABLE IF NOT EXISTS camp_student_links (
  id TEXT PRIMARY KEY, activity_key TEXT NOT NULL, activity_title TEXT NOT NULL,
  student_id TEXT, student_name TEXT NOT NULL,
- added_by TEXT NOT NULL, added_by_name TEXT NOT NULL, created_at TEXT NOT NULL
+ added_by TEXT NOT NULL, added_by_name TEXT NOT NULL, created_at TEXT NOT NULL,
+ present INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS camp_student_links_activity
  ON camp_student_links(activity_key, created_at);
+-- Camp improvements (Faisal 2026-12-23 «نفذ الجميع»): who opened the camp
+-- section, attendance on student links, absence covers, manager edits that
+-- override the bundled sheet data, and a notes/incidents log.
+-- Existing databases: ALTER TABLE camp_student_links ADD COLUMN present INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS camp_views (
+ employee_id TEXT PRIMARY KEY, employee_name TEXT NOT NULL,
+ first_at TEXT NOT NULL, last_at TEXT NOT NULL, views INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS camp_notes (
+ id TEXT PRIMARY KEY, body TEXT NOT NULL, stage TEXT NOT NULL DEFAULT '',
+ created_by TEXT NOT NULL, created_by_name TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS camp_covers (
+ id TEXT PRIMARY KEY, absent_id TEXT NOT NULL, absent_name TEXT NOT NULL,
+ period TEXT NOT NULL, cover_id TEXT NOT NULL, cover_name TEXT NOT NULL,
+ created_by TEXT NOT NULL, created_by_name TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS camp_overrides (
+ id INTEGER PRIMARY KEY CHECK (id = 1), payload TEXT NOT NULL,
+ updated_by TEXT NOT NULL, updated_by_name TEXT NOT NULL, updated_at TEXT NOT NULL
+);

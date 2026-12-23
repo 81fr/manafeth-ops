@@ -1,4 +1,4 @@
-import {authenticate,login,getPlan,swap,credentials,safeguard,permitted,filteredState,absenceCover,adminOverview,resetPassword,directoryImport,forgotPassword,resetWithToken,setEmployeeEmail,setEmployeePhone,importPhones,campStudentLinks,campStudentSearch,campStudentAdd,campStudentDelete} from './access.js';
+import {authenticate,login,getPlan,swap,credentials,safeguard,permitted,filteredState,absenceCover,adminOverview,resetPassword,directoryImport,forgotPassword,resetWithToken,setEmployeeEmail,setEmployeePhone,importPhones,campStudentLinks,campStudentSearch,campStudentAdd,campStudentDelete,campView,campBootstrap,campAttendance,campNoteAdd,campNoteDelete,campCoverAdd,campCoverDelete,campOverridesSave} from './access.js';
 
 const ORIGIN='https://81fr.github.io';
 const CORS_HEADERS = {
@@ -151,6 +151,14 @@ export default {
       if(!post && path==='/api/camp/students')return await campStudentSearch(env.DB,ctx,new URL(request.url).searchParams.get('q')||'',jsonResponse);
       if(post && path==='/api/camp/student-links')return await campStudentAdd(env.DB,ctx,body,jsonResponse);
       if(post && path==='/api/camp/student-links/delete')return await campStudentDelete(env.DB,ctx,body,jsonResponse);
+      if(!post && path==='/api/camp/bootstrap')return await campBootstrap(env.DB,ctx,jsonResponse);
+      if(post && path==='/api/camp/view')return await campView(env.DB,ctx,jsonResponse);
+      if(post && path==='/api/camp/attendance')return await campAttendance(env.DB,ctx,body,jsonResponse);
+      if(post && path==='/api/camp/notes')return await campNoteAdd(env.DB,ctx,body,jsonResponse);
+      if(post && path==='/api/camp/notes/delete')return await campNoteDelete(env.DB,ctx,body,jsonResponse);
+      if(post && path==='/api/camp/covers')return await campCoverAdd(env.DB,ctx,body,jsonResponse);
+      if(post && path==='/api/camp/covers/delete')return await campCoverDelete(env.DB,ctx,body,jsonResponse);
+      if(post && path==='/api/camp/overrides')return await campOverridesSave(env.DB,ctx,body,jsonResponse);
       body=safeguard(body);
       if (request.method === 'GET' && path === '/api/bootstrap') {
         const [evRows,audRows,ntfRows,plan,roster]=await Promise.all([
