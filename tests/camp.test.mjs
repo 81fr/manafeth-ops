@@ -49,8 +49,9 @@ test('no camp tasks: name-linked activities stand in, absent names stay empty', 
   assert.equal(rows[0][3], 'من المدخل إلى خيمة الضيافة');
   // The four employees with no mention anywhere in the sheet get no rows,
   // and a shared family name alone never matches somebody else's activity.
-  for (const [id, name] of [['EMP-37', 'عبد الرزاق محمد العنزي'],
-      ['EMP-16', 'ريان عيد العنزي'], ['EMP-26', 'عبدالله حباس العنزي'],
+  // EMP-37 now stands in via his student helper ساكت مبارك (helpers test).
+  for (const [id, name] of [['EMP-16', 'ريان عيد العنزي'],
+      ['EMP-26', 'عبدالله حباس العنزي'],
       ['EMP-36', 'عبدالعزيز عايض العنزي']]) {
     assert.equal(campPersonFor(id, name), null, id);
     assert.deepEqual(linkedRows(name), [], id);
@@ -226,4 +227,26 @@ test('camp round 2: countdown, checklist, survey, sync diff, alert, contact', as
     'أرشيف نسخة المخيم', 'مزامنة ملف الإكسل', 'خط كبير وتباين عالٍ',
     'تنبيه قبل الفترة', 'التجمع للحافلات', 'تصدير كامل', 'مسؤول مرحلتك'])
     assert.match(js, new RegExp(marker), marker);
+});
+
+test('camp student helpers from Faisal PDF tied to supervisors', async () => {
+  const {CAMP_HELPERS, helpersForPerson, helpersGrid, campPersonFor,
+    personalGrid, searchCamp} = await import('../src/timetable/camp.js');
+  assert.equal(CAMP_HELPERS.length, 19);
+  assert.equal(new Set(CAMP_HELPERS.map((x) => x.student)).size, 19);
+  const noaman = helpersForPerson(campForEmployee('EMP-06'));
+  assert.equal(noaman.length, 5);
+  assert.ok(noaman.some((x) => x.student === 'سلطان محمد جدعي'));
+  const razzaq = campPersonFor('EMP-37', 'عبدالرزاق محمد');
+  assert.deepEqual(helpersForPerson(razzaq).map((x) => x.student),
+    ['ساكت مبارك الشمري']);
+  const gridText = JSON.stringify(personalGrid(campForEmployee('EMP-06')));
+  assert.match(gridText, /الطلاب المساعدون معك \(5\)/);
+  assert.match(gridText, /راكان أحمد العنزي/);
+  assert.match(JSON.stringify(helpersGrid()), /راكان علي الطيار/);
+  assert.match(JSON.stringify(helpersGrid()), /قاسم سعود العنزي/);
+  assert.equal(searchCamp('يعقوب محمد')[0].emp, 'EMP-30');
+  const fs = await import('node:fs');
+  const js = fs.readFileSync(new URL('../src/timetable/camp.js', import.meta.url), 'utf8');
+  assert.match(js, /🧑‍🎓 الطلاب المساعدون/);
 });
