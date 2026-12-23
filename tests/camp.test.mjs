@@ -17,7 +17,7 @@ test('personal schedule filters to the signed-in employee only', () => {
   const mubarak = campForEmployee('EMP-01');
   assert.equal(mubarak.name, 'مبارك سليمان سلمان الرشيدي');
   const rows = personalRows(mubarak);
-  assert.equal(rows.length, 10);
+  assert.equal(rows.length, 9);
   assert.match(rows[0][2], /استقبال طلاب أول ابتدائي/);
   assert.match(rows.at(-1)[2], /الحافلة رقم 1/);
   const faisal = campForEmployee('EMP-38');
@@ -163,7 +163,7 @@ test('time/period header rows detected in every camp table; print repeats them',
   assert.deepEqual(campHeaderRows(stageHeaderGrid(STAGES2[0])), []);
   // Print: header in <thead> (repeats each page), title rows before it.
   const html = gridPrintHtml(CAMP.general);
-  assert.match(html, /<thead>[\s\S]*الفترة الأولى[\s\S]*2:00 – 2:45[\s\S]*<\/thead>/);
+  assert.match(html, /<thead>[\s\S]*الفترة الأولى[\s\S]*3:15 – 3:35[\s\S]*<\/thead>/);
   assert.ok(html.indexOf('مسؤول الفعالية') < html.indexOf('<thead>'));
   assert.match(gridPrintHtml(personalGrid(campForEmployee('EMP-01'))),
     /<thead>[\s\S]*المطلوب منك[\s\S]*<\/thead>/);
@@ -182,8 +182,8 @@ import {nowNext, parseClock, applyOverrides, searchCamp, coverSuggestions,
   attendanceCounts, campWhatsappText} from '../src/timetable/camp.js';
 test('camp improvements: now/next, overrides, search, cover, counts, whatsapp', () => {
   const rows = personalRows(campForEmployee('EMP-38'));
-  const nn = nowNext(rows, parseClock('3:30 م'));
-  assert.match(nn.current[2], /متابعة الأولية/);
+  const nn = nowNext(rows, parseClock('3:45 م'));
+  assert.match(nn.current[2], /الصلاة مع المرحلة/);
   assert.ok(nn.next);
   assert.equal(nowNext(rows, parseClock('1:00 م')).current, null);
   const edited = applyOverrides(CAMP.general, {'2:0': 'مسؤول الفعالية: اختبار'});
@@ -249,4 +249,17 @@ test('camp student helpers from Faisal PDF tied to supervisors', async () => {
   const fs = await import('node:fs');
   const js = fs.readFileSync(new URL('../src/timetable/camp.js', import.meta.url), 'utf8');
   assert.match(js, /🧑‍🎓 الطلاب المساعدون/);
+});
+
+import {CAMP_GATHER_AT, CAMP_DEPART_AT} from '../src/timetable/camp.js';
+test('camp retimed 2026-12-23 evening: arrival 3:15, first 4:15, isha 7:00, exit 8:30', () => {
+  assert.deepEqual(CAMP.times, ['3:15 – 3:35 م','3:35 – 4:15 م','4:15 – 5:00 م',
+    '5:00 – 5:30 م','5:30 – 6:05 م','6:10 – 6:50 م','7:00 – 7:30 م',
+    '7:30 – 8:00 م','8:00 – 8:30 م']);
+  assert.equal(CAMP.periods[3], 'صلاة المغرب');
+  assert.equal(CAMP.periods[6], 'صلاة العشاء');
+  assert.equal(CAMP_GATHER_AT, '2026-12-24T20:00:00+03:00');
+  assert.equal(CAMP_DEPART_AT, '2026-12-24T20:30:00+03:00');
+  assert.ok(!JSON.stringify(CAMP).includes('2:00 – 2:45'));
+  assert.ok(!JSON.stringify(CAMP).includes('7:00 – 7:30 م') === false);
 });
