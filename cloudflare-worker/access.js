@@ -983,6 +983,7 @@ export function parseSheetValues(files,sheetNames){
    if(/t="s"/.test(attrs)&&v)value=shared[Number(v[1])]??'';
    else if(is)value=xmlText(is[1]);
    else if(v)value=xmlText(v[1]);
+   if(/^-?\d+\.0+$/.test(value))value=value.replace(/\.0+$/,'');
    if(value!=='')cells[(Number(rowNum)-1)+':'+col]=value;
   }
   out[name]=cells;
