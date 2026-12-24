@@ -1,4 +1,4 @@
-import {initialPlan,valid,exchange,canSwap,active} from './roster.js?v=2026.12.24-4';
+import {initialPlan,valid,exchange,canSwap,active} from './roster.js?v=2026.12.24-5';
 const failure=error=>({ok:false,error});
 const retry='لم يتأكد الحفظ. حدّث الصفحة وتحقق من الجدول قبل إعادة المحاولة.';
 const stale='تغيّر الجدول. حدّث الصفحة وراجع الجدولين من جديد.';
