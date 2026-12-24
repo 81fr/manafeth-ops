@@ -1,7 +1,7 @@
-import {CAMP} from './campData.js?v=2026.12.24-4';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.24-4';
-import {waMeLink} from './opsPlusLogic.js?v=2026.12.24-4';
-import {CAMP_PARTICIPANTS, participantsGrids, participantsFor} from './campParticipants.js?v=2026.12.24-4';
+import {CAMP} from './campData.js?v=2026.12.24-5';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.24-5';
+import {waMeLink} from './opsPlusLogic.js?v=2026.12.24-5';
+import {CAMP_PARTICIPANTS, participantsGrids, participantsFor} from './campParticipants.js?v=2026.12.24-5';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -166,7 +166,7 @@ export const CAMP_HELPERS = [
   {student: 'ماجد ناصر السهلي', task: 'مساعد المشرف الاجتماعي',
     supervisors: [{name: 'عمر محمد العنزي', emp: 'EMP-10'}]},
   {student: 'خالد لافي الشمري', task: 'مساعد مشرف النظام',
-    supervisors: [{name: 'محمد عواد البذالي', emp: null}]},
+    supervisors: [{name: 'محمد عواد البذالي', emp: 'EMP-39'}]},
   {student: 'نواف عبدالعزيز الشمري', task: 'مساعد مشرف النظام',
     supervisors: [{name: 'نواف خلف العنزي', emp: 'EMP-34'}]},
   {student: 'يعقوب محمد الحربي', task: 'مساعد مشرف النظام',
