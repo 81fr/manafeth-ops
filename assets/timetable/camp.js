@@ -1,7 +1,7 @@
-import {CAMP} from './campData.js?v=2026.12.24-5';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.24-5';
-import {waMeLink} from './opsPlusLogic.js?v=2026.12.24-5';
-import {CAMP_PARTICIPANTS, participantsGrids, participantsFor} from './campParticipants.js?v=2026.12.24-5';
+import {CAMP} from './campData.js?v=2026.12.24-6';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.24-6';
+import {waMeLink} from './opsPlusLogic.js?v=2026.12.24-6';
+import {CAMP_PARTICIPANTS, participantsGrids, participantsFor} from './campParticipants.js?v=2026.12.24-6';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -230,6 +230,141 @@ export function helpersGrid(list = CAMP_HELPERS) {
     rows: [...head, ...body, ...foot].map((cells) => ({cells}))};
 }
 
+// Faisal 2026-12-24 (camp day, 13:46): places/distributions layer on top of
+// the sheet — never written into campData general/tasks, so the 30-minute
+// Excel sync cannot revert it or see phantom diffs. Keyed by EMP id +
+// period index (CAMP.periods order) for «جدولي الخاص», and grouped in
+// CAMP_PLACES for the general/stage views.
+export const CAMP_PLACE_NOTES = {
+  // الفترة الأولى (عليا) — places inside بطولة شتاء تراؤف
+  'EMP-35': {2: {place: 'الملعب', task: 'مشرف النظام',
+    note: 'الفترة الأولى (عليا): مشرف النظام – الملعب', insert: true}},
+  'EMP-15': {2: {place: 'واحة الألعاب (الطين والألعاب الصغيرة)',
+    task: 'مشرف النظام',
+    note: 'الفترة الأولى (عليا): مشرف النظام – واحة الألعاب ' +
+      '(الطين والألعاب الصغيرة)، ومساعدك علي لافي', insert: true}},
+  'EMP-04': {2: {place: 'الملعب',
+    note: 'الفترة الأولى (عليا): الملعب مع وليد سعد'},
+    4: {note: 'الفترة الثانية: مساعدك نواف عبدالعزيز – صف رابع'}},
+  'EMP-07': {2: {place: 'الملعب',
+    note: 'الفترة الأولى (عليا): الملعب مع عبدالله فلاح'},
+    4: {note: 'الفترة الثانية: مساعدك علي لافي – صف سادس'}},
+  'EMP-14': {2: {place: 'الطائرة',
+    note: 'الفترة الأولى (عليا): الطائرة'}},
+  'EMP-02': {2: {place: 'السكوترات',
+    note: 'الفترة الأولى (عليا): السكوترات، ومساعدك سند عبدالله'},
+    4: {note: 'الفترة الثانية: مساعدك سند عبدالله – صف ثالث متوسط'}},
+  'EMP-12': {2: {place: 'النطيطات',
+    note: 'الفترة الأولى (عليا): النطيطات، ومساعدك نواف عبدالعزيز'}},
+  'EMP-10': {2: {place: 'بوابة التاجر الصغير',
+    note: 'الفترة الأولى: بوابة التاجر الصغير، والطالب خالد لافي الشمري معك'}},
+  // المتوسط – الفترة الأولى: فعاليات العريض
+  'EMP-09': {2: {place: 'يمين المسرح',
+    note: 'فعاليات العريض: أول متوسط يمين المسرح مع مشرفهم (أنت)'}},
+  'EMP-18': {2: {place: 'يسار المسرح',
+    note: 'فعاليات العريض: ثاني متوسط يسار المسرح مع مشرفهم (أنت)'}},
+  'EMP-13': {2: {place: 'مقابل المسرح',
+    note: 'فعاليات العريض: ثالث متوسط مقابل المسرح مع مشرفهم (أنت)'}},
+  'EMP-24': {2: {place: 'المسرح',
+    note: 'فعاليات العريض (المتوسط): مع العريض في المسرح'}},
+  'EMP-17': {2: {note: 'توزيع المتوسط عند العريض: أول متوسط يمين المسرح، ' +
+    'ثاني متوسط يسار المسرح، ثالث متوسط مقابل المسرح — كلٌّ مع مشرفه، ' +
+    'وإسماعيل مع العريض في المسرح'}},
+};
+// التحضير بعد صلاة العصر by stage.
+export const CAMP_PREP_PLACES = {
+  'الأولية': 'الخيمة الكبيرة', 'العليا': 'الخيمة الكبيرة',
+  'المتوسطة': 'المصلى', 'الثانوية': 'الساحة أمام خيمة الضيافة',
+};
+const CAMP_DISTRIBUTE_NOTE =
+  'بعد التحضير والوجبة يتم توزيع الطلاب المشاركين في الفعاليات';
+// Participants-activity supervisors also get the distribution note at Asr.
+const CAMP_PARTICIPANT_SUPERVISORS =
+  ['EMP-33', 'EMP-19', 'EMP-32', 'EMP-20', 'EMP-23', 'EMP-10', 'EMP-06'];
+export const CAMP_PLACES = [
+  {title: 'التحضير بعد صلاة العصر والوجبة — 3:35 – 4:15 م',
+    stageIds: ['primary', 'middle', 'secondary'], rows: [
+      {place: 'الخيمة الكبيرة', who: 'الابتدائي (الأولية والعليا)',
+        note: CAMP_DISTRIBUTE_NOTE, stages: ['الأولية', 'العليا']},
+      {place: 'المصلى', who: 'المتوسط', note: CAMP_DISTRIBUTE_NOTE,
+        stages: ['المتوسطة']},
+      {place: 'الساحة أمام خيمة الضيافة', who: 'الثانوي',
+        note: CAMP_DISTRIBUTE_NOTE, stages: ['الثانوية']},
+    ]},
+  {title: 'الأماكن في المخيم – الفترة الأولى (عليا) — 4:15 – 5:00 م',
+    stageIds: ['primary'], rows: [
+      {place: 'الملعب', who: 'أحمد غانم — مشرف النظام', emp: 'EMP-35'},
+      {place: 'واحة الألعاب (الطين والألعاب الصغيرة)',
+        who: 'صالح غانم — مشرف النظام', emp: 'EMP-15',
+        note: 'المساعد: علي لافي'},
+      {place: 'الملعب', who: 'عبدالله فلاح ووليد سعد',
+        emps: ['EMP-04', 'EMP-07']},
+      {place: 'الطائرة', who: 'خالد جاسم', emp: 'EMP-14'},
+      {place: 'السكوترات', who: 'عبدالعزيز مجرشي', emp: 'EMP-02',
+        note: 'المساعد: سند عبدالله'},
+      {place: 'النطيطات', who: 'ناصر حطاب', emp: 'EMP-12',
+        note: 'المساعد: نواف عبدالعزيز'},
+      {place: 'بوابة التاجر الصغير', who: 'عمر العنزي — المشرف',
+        emp: 'EMP-10', note: 'الطالب: خالد لافي الشمري'},
+    ]},
+  {title: 'المتوسط – الفترة الأولى: فعاليات العريض — 4:15 – 5:00 م',
+    stageIds: ['middle'], rows: [
+      {place: 'يمين المسرح', who: 'أول متوسط مع مشرفهم راشد زعل',
+        emp: 'EMP-09'},
+      {place: 'يسار المسرح', who: 'ثاني متوسط مع مشرفهم راكان مسير',
+        emp: 'EMP-18'},
+      {place: 'مقابل المسرح', who: 'ثالث متوسط مع مشرفهم إبراهيم حمود',
+        emp: 'EMP-13'},
+      {place: 'المسرح', who: 'إسماعيل حسن — مع العريض في المسرح',
+        emp: 'EMP-24'},
+    ]},
+  {title: 'الفترة الثانية – توزيع المساعدين — 5:30 – 6:05 م',
+    stageIds: ['primary'], rows: [
+      {place: 'مع عبدالعزيز مجرشي', who: 'سند عبدالله — مساعد',
+        emp: 'EMP-02', note: 'صف ثالث متوسط'},
+      {place: 'مع وليد سعد', who: 'علي لافي — مساعد', emp: 'EMP-07',
+        note: 'صف سادس'},
+      {place: 'مع عبدالله فلاح', who: 'نواف عبدالعزيز — مساعد',
+        emp: 'EMP-04', note: 'صف رابع'},
+    ]},
+];
+// Places rows relevant to a person (his own rows + his stage's prep place);
+// null person = everything (manager «الكل»).
+export function placesForPerson(person, general = CAMP.general) {
+  if (!person) return CAMP_PLACES;
+  const info = personStageInfo(person, general);
+  const mine = CAMP_PLACES.map((section) => ({...section,
+    rows: section.rows.filter((r) =>
+      r.emp === person.emp || r.emps?.includes(person.emp) ||
+      r.stages?.some((s) => info.ownStages.includes(s)))})).filter(
+    (section) => section.rows.length);
+  return mine.length ? mine : CAMP_PLACES;
+}
+export function placesGrid(person = null, stageId = null,
+    general = CAMP.general) {
+  const sections = placesForPerson(person, general)
+    .filter((s) => !stageId || s.stageIds.includes(stageId));
+  const head = [
+    [{v: '📍 أماكن وتوزيعات المخيم', bg: NAVY, fg: YELLOW, b: true, s: 20,
+      span: [1, 3]}],
+    ['المكان', 'المسؤول / المجموعة', 'ملاحظة / المساعد'].map((v) =>
+      ({v, bg: NAVY, fg: '#FFFFFF', b: true, s: 14})),
+  ];
+  const body = [];
+  for (const section of sections) {
+    body.push([{v: section.title, bg: YELLOW, fg: NAVY, b: true, s: 14,
+      span: [1, 3]}]);
+    section.rows.forEach((r, i) => body.push([
+      {v: r.place, bg: i % 2 ? '#EAF4FA' : SKY, fg: NAVY, b: true, s: 14},
+      {v: r.who, bg: i % 2 ? '#EAF4FA' : '#FFFFFF', fg: NAVY, b: true, s: 14},
+      {v: r.note || '', bg: i % 2 ? '#EAF4FA' : '#FFFFFF', fg: NAVY,
+        b: false, s: 13},
+    ]));
+  }
+  return {widths: [52, 58, 58],
+    rows: [...head, ...body].map((cells) => ({cells}))};
+}
+
 // Faisal 2026-12-24: the general sheet shows each teacher's stage in front
 // of his name (المرحلة | المجموعة | مسؤول الصف | مسؤول المرحلة), but his
 // personal schedule never said it — Ibrahim Hammoud could not tell who he
@@ -321,16 +456,16 @@ export function personalRows(person, general = CAMP.general) {
   // Say who each period is with: his own group/stage at reception, prayers,
   // تكريم and مغادرة; the served stage at activity periods.
   const info = personStageInfo(person, general);
-  if (!info.label) return rows;
   const ownPhrase = info.ownGroups.length
     ? `طلاب ${info.ownGroups.join(' و')} (${info.ownStages.join('، ')})`
     : info.ownStages.length ? `طلاب ${info.ownStages.join(' و')}` : '';
   const clock = (t) => String(t).replace(/\s*م\s*$/, '').trim();
-  return rows.map((r) => {
-    const period = CAMP.times.findIndex((t) => {
-      const [from, to] = splitTime(t);
-      return clock(from) === clock(r[0]) && clock(to) === clock(r[1]);
-    });
+  const periodOf = (r) => CAMP.times.findIndex((t) => {
+    const [from, to] = splitTime(t);
+    return clock(from) === clock(r[0]) && clock(to) === clock(r[1]);
+  });
+  const annotated = !info.label ? rows : rows.map((r) => {
+    const period = periodOf(r);
     if (period < 0 || /^(مسؤول صف|مسؤول مرحلة|مسؤول الفعالية|فريق العمل)/.test(r[2]))
       return r;
     const served = info.byPeriod[period];
@@ -349,6 +484,58 @@ export function personalRows(person, general = CAMP.general) {
       : `${out[4]} — مع ${phrase}`;
     return out;
   });
+  return applyCampPlaces(person, annotated, info, periodOf);
+}
+
+// Faisal's places layer (2026-12-24) on personal rows: exact place +
+// assistant per period, prep place after Asr by his own stage, and the
+// participants-distribution note for those it concerns. Inserts a period
+// row for نظام staff whose sheet tasks only cover reception.
+function applyCampPlaces(person, rows, info, periodOf) {
+  const notes = CAMP_PLACE_NOTES[person.emp] || {};
+  const prepPlaces = [...new Set(info.ownStages
+    .map((s) => CAMP_PREP_PLACES[s]).filter(Boolean))];
+  const out = rows.map((r) => {
+    const period = periodOf(r);
+    if (period < 0) return r;
+    let next = r;
+    const note = notes[period];
+    if (note) {
+      next = [...next];
+      if (note.place) next[3] = note.place;
+      if (note.note && !next[4].includes(note.note))
+        next[4] = next[4] === next[2] ? note.note
+          : `${next[4]} — ${note.note}`;
+    }
+    if (period === 1 && prepPlaces.length) {
+      next = [...next];
+      next[3] = prepPlaces.join(' / ');
+      const prepNote = `التحضير بعد صلاة العصر: ${prepPlaces.join(' / ')}` +
+        ` — ${CAMP_DISTRIBUTE_NOTE}`;
+      if (!next[4].includes('التحضير بعد صلاة العصر'))
+        next[4] = `${next[4]} — ${prepNote}`;
+    } else if (period === 1 &&
+        CAMP_PARTICIPANT_SUPERVISORS.includes(person.emp) &&
+        !next[4].includes(CAMP_DISTRIBUTE_NOTE)) {
+      next = [...next];
+      next[4] = `${next[4]} — ${CAMP_DISTRIBUTE_NOTE}`;
+    }
+    return next;
+  });
+  for (const [period, note] of Object.entries(notes)) {
+    if (!note.insert || out.some((r) => periodOf(r) === Number(period)))
+      continue;
+    const [from = '', to = ''] = splitTime(CAMP.times[period]);
+    out.push([from, to, note.task || CAMP.periods[period],
+      note.place || '', note.note || '']);
+  }
+  return out
+    .map((r, i) => [r, i])
+    .sort((a, b) => {
+      const pa = periodOf(a[0]), pb = periodOf(b[0]);
+      return (pa < 0 ? 99 : pa) - (pb < 0 ? 99 : pb) || a[1] - b[1];
+    })
+    .map(([r]) => r);
 }
 
 // Faisal 2026-12-23: a supervisor's reference is his stage manager
@@ -824,6 +1011,13 @@ export function searchCamp(query, links = [], general = CAMP.general, opts = {})
         detail: a.period + ' ' + a.time + ' — المشرف: ' +
           a.supervisors.join(' و '), participants: true});
   }
+  for (const section of (opts.places || CAMP_PLACES))
+    for (const r of section.rows)
+      if (normName(r.place).includes(q) || normName(r.who).includes(q) ||
+          normName(r.note).includes(q))
+        out.push({kind: 'مكان', label: '📍 ' + r.place,
+          detail: section.title + ' — ' + r.who +
+            (r.note ? ' — ' + r.note : ''), places: true});
   for (const s of CAMP.staff)
     if ((!opts.staffEmp || s.emp === opts.staffEmp) &&
         (normName(s.name).includes(q) || normName(s.main).includes(q)))
@@ -1184,6 +1378,7 @@ export function createCamp(React, useOps, api) {
     const grids = personal
       ? (person ? [personalGrid(person, generalGrid)] : [])
       : tab === 'general' ? [gridWithStudents(genScope.grid, links),
+          placesGrid(scopeAll ? null : scopePerson, null, generalGrid),
           helpersGrid(helperList)]
       : tab === 'helpers' ? [helpersGrid(helperList)]
       : tab === 'participants' ? participantsGrids(
@@ -1192,7 +1387,9 @@ export function createCamp(React, useOps, api) {
                 normName(JSON.stringify(a)).includes(normName(query.trim())))
             : partList)
       : tab === 'tasks' ? [taskScope.grid]
-      : stage ? stageGrids(stage.id) : [];
+      : stage ? [...stageGrids(stage.id),
+          placesGrid(scopeAll ? null : scopePerson, stage.id, generalGrid)]
+      : [];
     const grid = grids[0] || CAMP.general;
     const title = personal
       ? `مهام المخيم — ${person?.name || viewed?.name || ''}`
@@ -1443,10 +1640,12 @@ export function createCamp(React, useOps, api) {
             minWidth: 0}}),
         query.trim().length >= 2 && searchCamp(query, links, generalGrid,
           scopeAll ? {} : {participants: partList, helpers: helperList,
-            generalRows: genScope.rows, staffEmp: scopeEmpId})
+            generalRows: genScope.rows, staffEmp: scopeEmpId,
+            places: placesForPerson(scopePerson, generalGrid)})
           .map((r, i) => h('button', {key: i, type: 'button',
             onClick: () => {
-              if (r.participants) setTab('participants');
+              if (r.places) setTab('general');
+              else if (r.participants) setTab('participants');
               else if (r.helpers && !manager) setTab('helpers');
               else if (r.emp) { setPickedId(r.emp); setTab(manager ? 'person' : 'mine'); }
               else {
@@ -1462,7 +1661,8 @@ export function createCamp(React, useOps, api) {
         query.trim().length >= 2 &&
           !searchCamp(query, links, generalGrid,
             scopeAll ? {} : {participants: partList, helpers: helperList,
-              generalRows: genScope.rows, staffEmp: scopeEmpId}).length &&
+              generalRows: genScope.rows, staffEmp: scopeEmpId,
+              places: placesForPerson(scopePerson, generalGrid)}).length &&
           h('span', {style: {color: NAVY, fontWeight: 700}}, 'ما لقينا نتيجة.')),
       adding && manager && h('div', {style: {display: 'flex', flexWrap: 'wrap',
         gap: 8, alignItems: 'center', background: SKY, borderRadius: 12,
