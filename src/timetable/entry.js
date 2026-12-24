@@ -1,8 +1,8 @@
-import {integrate,release} from './integration.js?v=2026.12.24-3';
-import {installScheduleExport} from './scheduleExport.js?v=2026.12.24-3';
+import {integrate,release} from './integration.js?v=2026.12.24-4';
+import {installScheduleExport} from './scheduleExport.js?v=2026.12.24-4';
 const root = new URL('../',import.meta.url);
 try {
-  const response=await fetch(new URL(release+'?v=2026.12.24-3',root),{mode:'same-origin',redirect:'error',credentials:'omit'});
+  const response=await fetch(new URL(release+'?v=2026.12.24-4',root),{mode:'same-origin',redirect:'error',credentials:'omit'});
   if(!response.ok) throw new Error('release');
   const source=await integrate(await response.arrayBuffer(),root);
   const moduleURL=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));

@@ -313,6 +313,11 @@ test('camp participants tab data matches Faisal files 2026-12-24', () => {
     [3, 6, 4, 2, 2]);
   assert.equal(participantCount(byId['etiquette-sec']), 22);
   assert.equal(participantCount(byId['etiquette-mid']), 28);
+  assert.equal(participantCount(byId['etiquette-primary']), 26);
+  assert.deepEqual(byId['etiquette-primary'].groups.map((g) => g.students.length),
+    [13, 13]);
+  assert.match(byId['etiquette-primary'].period, /الثالثة/);
+  assert.match(byId['etiquette-primary'].time, /6:10/);
   assert.deepEqual(byId.merchant.groups.map((g) => g.students.length),
     [9, 6, 3]);
   assert.equal(participantCount(byId['games-mid']), 68);
@@ -322,6 +327,67 @@ test('camp participants tab data matches Faisal files 2026-12-24', () => {
   assert.match(byId['etiquette-sec'].period, /الأولى/);
   assert.match(byId['etiquette-mid'].period, /الثانية/);
   const grids = participantsGrids();
-  assert.equal(grids.length, 7);
+  assert.equal(grids.length, 8);
   assert.ok(grids.every((g) => g.widths.length === 3 && g.rows.length > 5));
+});
+
+import {participantsFor} from '../src/timetable/campParticipants.js';
+import {filteredGeneralGrid, filteredTasksGrid, visibleStages, helpersForPerson}
+  from '../src/timetable/camp.js';
+test('camp section is personal by default (الخاص بي), الكل for managers only', async () => {
+  // Participants tied to their supervisor only.
+  assert.deepEqual(participantsFor('EMP-20').list.map((a) => a.id),
+    ['etiquette-sec', 'etiquette-mid', 'etiquette-primary']);
+  assert.equal(participantsFor('EMP-20').fallback, false);
+  assert.deepEqual(participantsFor('EMP-06').list.map((a) => a.id),
+    ['games-mid', 'games-sec']);
+  // No participants activity -> whole list with fallback flag (notice in UI).
+  assert.equal(participantsFor('EMP-01').fallback, true);
+  assert.equal(participantsFor('EMP-01').list.length, 8);
+  // Department head with an activity would open on his own; heads/managers
+  // without one fall back to all. (EMP-17/31/30/37/38/00 supervise none.)
+  for (const id of ['EMP-17', 'EMP-31', 'EMP-30', 'EMP-37', 'EMP-38', 'EMP-00'])
+    assert.equal(participantsFor(id).fallback, true, id);
+  // General grid filtered to his stage/rows, header kept.
+  const ahmed = campForEmployee('EMP-20');
+  const gen = filteredGeneralGrid(ahmed);
+  assert.equal(gen.fallback, false);
+  assert.ok(gen.grid.rows.length < CAMP.general.rows.length);
+  assert.deepEqual(gen.grid.rows.slice(0, 5).map((r) => r._ri), [0, 1, 2, 3, 4]);
+  assert.ok(gen.rows.has(28)); // إتيكيت المجالس activity row
+  const mubarakGen = filteredGeneralGrid(campForEmployee('EMP-01'));
+  assert.ok(mubarakGen.rows.has(5)); // أول ابتدائي row
+  assert.ok(!mubarakGen.rows.has(14)); // secondary row hidden
+  // Manager with nothing personal in the general sheet sees it whole.
+  const razzaq = campPersonFor('EMP-37', 'عبدالرزاق محمد العنزي');
+  assert.equal(filteredGeneralGrid(razzaq).fallback, true);
+  assert.equal(filteredGeneralGrid(razzaq).grid.rows.length, 48);
+  // Tasks: only his own line (+ group header + table header).
+  const tasks = filteredTasksGrid(ahmed);
+  assert.equal(tasks.fallback, false);
+  assert.ok(tasks.grid.rows.length <= 6);
+  assert.match(JSON.stringify(tasks.grid), /أحمد مقبل/);
+  assert.doesNotMatch(JSON.stringify(tasks.grid), /مبارك سليمان/);
+  assert.equal(filteredTasksGrid(razzaq).fallback, true);
+  // Stage tabs: only his stage; no stage -> all.
+  assert.deepEqual(visibleStages(campForEmployee('EMP-01')).map((x) => x.id),
+    ['primary']);
+  assert.deepEqual(visibleStages(campForEmployee('EMP-17')).map((x) => x.id),
+    ['middle']);
+  assert.equal(visibleStages(campForEmployee('EMP-15')).length, 3);
+  // Helpers: only his own.
+  assert.equal(helpersForPerson(ahmed).length, 1);
+  // Scoped search does not leak other supervisors' participants/helpers.
+  const scoped = {participants: participantsFor('EMP-20').list,
+    helpers: helpersForPerson(ahmed), generalRows: gen.rows, staffEmp: 'EMP-20'};
+  assert.ok(searchCamp('عايد جمال', [], CAMP.general, scoped)
+    .some((r) => r.kind === 'مشارك'));
+  assert.equal(searchCamp('فراج سالم', [], CAMP.general, scoped)
+    .filter((r) => r.kind === 'مشارك' || r.kind === 'طالب مساعد').length, 0);
+  // UI: الخاص بي default, الكل button manager-only.
+  const fs = await import('node:fs');
+  const js = fs.readFileSync(new URL('../src/timetable/camp.js', import.meta.url), 'utf8');
+  assert.match(js, /btn\('👤 الخاص بي'/);
+  assert.match(js, /manager && btn\('🌐 الكل'/);
+  assert.match(js, /لا فعالية مشاركين مرتبطة بك، يعرض الكل/);
 });
