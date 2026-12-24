@@ -1,4 +1,4 @@
-import {authenticate,login,getPlan,swap,credentials,safeguard,permitted,filteredState,absenceCover,adminOverview,resetPassword,directoryImport,forgotPassword,resetWithToken,setEmployeeEmail,setEmployeePhone,importPhones,campStudentLinks,campStudentSearch,campStudentAdd,campStudentDelete,campView,campBootstrap,campAttendance,campNoteAdd,campNoteDelete,campCoverAdd,campCoverDelete,campOverridesSave,campChecklistToggle,campChecklistAdd,campChecklistDelete,campSurveyAdd,campSurveyPublic,campSnapshotCreate,campSnapshotGet,campSnapshotDelete,campExport,campSheetPreview} from './access.js';
+import {authenticate,login,getPlan,swap,credentials,safeguard,permitted,filteredState,absenceCover,adminOverview,resetPassword,directoryImport,forgotPassword,resetWithToken,setEmployeeEmail,setEmployeePhone,importPhones,campStudentLinks,campStudentSearch,campStudentAdd,campStudentDelete,campView,campBootstrap,campAttendance,campNoteAdd,campNoteDelete,campCoverAdd,campCoverDelete,campOverridesSave,campChecklistToggle,campChecklistAdd,campChecklistDelete,campSurveyAdd,campSurveyPublic,campSnapshotCreate,campSnapshotGet,campSnapshotDelete,campExport,campSheetPreview,CAMP_MANAGERS} from './access.js';
 
 const ORIGIN='https://81fr.github.io';
 const CORS_HEADERS = {
@@ -252,6 +252,32 @@ export default {
 
         if (items.some(item=>!item||typeof item!=='object'||item.isDeleted||
             (item.evaluatorEmployeeId&&item.evaluatorEmployeeId!==actor.id)))return denied(403);
+        // Faisal 2026-12-24: once submitted, an evaluation cannot be
+        // changed by its author (even after a department head evaluates);
+        // heads/managers evaluate separately or may correct. Re-syncing
+        // identical content stays allowed.
+        const canCorrect=actor.role==='full_admin'||
+          CAMP_MANAGERS.includes(actor.id)||permitted(actor,'manage_permissions');
+        if(!canCorrect){
+          const canon=o=>JSON.stringify(Object.fromEntries(Object.entries(o||{})
+            .filter(([k])=>!['updatedAt','syncStatus','evaluatorName',
+              'evaluatorUsername','_cloudInput'].includes(k))
+            .sort(([a],[b])=>a<b?-1:1)));
+          for(const raw of items){
+            const dedupKey=String(raw.dedupKey||raw.id||'');
+            if(!dedupKey)continue;
+            const existing=await env.DB.prepare(
+              'SELECT payload,is_deleted FROM evaluations WHERE dedup_key=?')
+              .bind(dedupKey).first();
+            if(existing&&!existing.is_deleted){
+              let prev={}; try{prev=JSON.parse(existing.payload);}catch{}
+              const incoming={...raw,id:prev.id||raw.id,
+                evaluatorEmployeeId:actor.id};
+              if(canon(prev)!==canon(incoming))
+                return jsonResponse({ok:false,error:'هذا التقييم مرسل ولا يمكن تعديله بعد الإرسال. للتعديل راجع رئيس القسم أو الإدارة.'},409);
+            }
+          }
+        }
         const nowIso = new Date().toISOString();
         const stmt = env.DB.prepare(
           `INSERT INTO evaluations (

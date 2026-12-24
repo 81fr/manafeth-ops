@@ -263,3 +263,26 @@ test('camp retimed 2026-12-23 evening: arrival 3:15, first 4:15, isha 7:00, exit
   assert.ok(!JSON.stringify(CAMP).includes('2:00 – 2:45'));
   assert.ok(!JSON.stringify(CAMP).includes('7:00 – 7:30 م') === false);
 });
+
+import {CAMP_PARTICIPANTS, participantsGrids, participantCount}
+  from '../src/timetable/campParticipants.js';
+test('camp participants tab data matches Faisal files 2026-12-24', () => {
+  const byId = Object.fromEntries(CAMP_PARTICIPANTS.map((a) => [a.id, a]));
+  assert.equal(participantCount(byId.chef), 6);
+  assert.equal(participantCount(byId.guests), 16);
+  assert.deepEqual(byId.guests.groups.map((g) => g.students.length),
+    [7, 2, 3, 2, 2]);
+  assert.equal(participantCount(byId['etiquette-sec']), 22);
+  assert.equal(participantCount(byId['etiquette-mid']), 28);
+  assert.deepEqual(byId.merchant.groups.map((g) => g.students.length),
+    [9, 6, 3]);
+  assert.equal(participantCount(byId['games-mid']), 68);
+  assert.equal(participantCount(byId['games-sec']), 24);
+  // current (retimed) schedule, not the files' old times
+  assert.match(byId.chef.time, /5:30/);
+  assert.match(byId['etiquette-sec'].period, /الأولى/);
+  assert.match(byId['etiquette-mid'].period, /الثانية/);
+  const grids = participantsGrids();
+  assert.equal(grids.length, 7);
+  assert.ok(grids.every((g) => g.widths.length === 3 && g.rows.length > 5));
+});

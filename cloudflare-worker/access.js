@@ -591,6 +591,27 @@ export function filteredState(actor,input,previous) {
   if(key==='deletedItems'){
     if(!Array.isArray(val)||actor.role!=='full_admin')continue;
   }
+  // Faisal 2026-12-24: a submitted supervision evaluation/field visit may
+  // not be edited afterwards by its author; only managers/department
+  // heads (CAMP_MANAGERS), full admins and permission managers may change
+  // existing records. New own records still save; marking a postponed
+  // visit as fulfilled stays allowed.
+  if(key==='fieldVisits'&&Array.isArray(val)&&
+     !(actor.role==='full_admin'||permitted(actor,'manage_permissions')||
+       (typeof CAMP_MANAGERS!=='undefined'&&CAMP_MANAGERS.includes(actor.id)))){
+    const prev=new Map((Array.isArray(previous[key])?previous[key]:[])
+      .filter(v=>v&&v.id).map(v=>[v.id,v]));
+    out[key]=val.filter(v=>v&&v.id&&
+      (!v.evaluatorEmployeeId||v.evaluatorEmployeeId===actor.id||prev.has(v.id)))
+      .map(v=>{
+        const old=prev.get(v.id); if(!old)return v;
+        const changed=Object.keys({...old,...v}).filter(k=>
+          JSON.stringify(old[k])!==JSON.stringify(v[k]));
+        return changed.every(k=>['status','fulfilledByVisitId','updatedAt']
+          .includes(k))?v:old;
+      });
+    continue;
+  }
   if(actor.accessScope!=='system'&&actor.accessScope!=='club'&&actor.role!=='full_admin'&&Array.isArray(val)){
     if(['tasks','customPrograms','customOccurrences','scheduledExecutions','exceptionRequests'].includes(key)){
       out[key]=val.filter(v=>v&&((actor.departmentId&&v.departmentId===actor.departmentId)||v.createdByEmployeeId===actor.id));

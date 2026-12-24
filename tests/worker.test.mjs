@@ -500,3 +500,21 @@ test('camp round 2: checklist, survey, snapshots, export scoped',async()=>{
  assert.ok(exp.body.export.tables.camp_survey.length>=2);
  assert.equal((await request('camp/sheet-preview',{},staff.token)).status,403);
 });
+
+test('submitted evaluation cannot be changed by its author; identical resync ok, head may correct own',async()=>{
+ const {request,enroll}=fixture();
+ const emp=await enroll('EMP-20');
+ const item={id:'EV-T1',dedupKey:'EV-T1',targetKind:'supervision',
+  evaluationDate:'2026-12-24',evaluatorEmployeeId:'EMP-20',score:3};
+ assert.equal((await request('evaluations/batch',{items:[item]},emp.token)).status,200);
+ assert.equal((await request('evaluations/batch',{items:[item]},emp.token)).status,200);
+ const changed=await request('evaluations/batch',
+  {items:[{...item,score:5}]},emp.token);
+ assert.equal(changed.status,409);
+ assert.match(changed.body.error,/لا يمكن تعديله/);
+ const head=await enroll('EMP-30');
+ const own={...item,id:'EV-T2',dedupKey:'EV-T2',evaluatorEmployeeId:'EMP-30'};
+ assert.equal((await request('evaluations/batch',{items:[own]},head.token)).status,200);
+ assert.equal((await request('evaluations/batch',
+  {items:[{...own,score:4}]},head.token)).status,200);
+});
