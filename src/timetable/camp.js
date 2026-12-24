@@ -1,7 +1,7 @@
-import {CAMP} from './campData.js?v=2026.12.24-1';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.24-1';
-import {waMeLink} from './opsPlusLogic.js?v=2026.12.24-1';
-import {CAMP_PARTICIPANTS, participantsGrids} from './campParticipants.js?v=2026.12.24-1';
+import {CAMP} from './campData.js?v=2026.12.24-2';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.24-2';
+import {waMeLink} from './opsPlusLogic.js?v=2026.12.24-2';
+import {CAMP_PARTICIPANTS, participantsGrids} from './campParticipants.js?v=2026.12.24-2';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).

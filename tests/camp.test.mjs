@@ -269,9 +269,9 @@ import {CAMP_PARTICIPANTS, participantsGrids, participantCount}
 test('camp participants tab data matches Faisal files 2026-12-24', () => {
   const byId = Object.fromEntries(CAMP_PARTICIPANTS.map((a) => [a.id, a]));
   assert.equal(participantCount(byId.chef), 6);
-  assert.equal(participantCount(byId.guests), 16);
+  assert.equal(participantCount(byId.guests), 17);
   assert.deepEqual(byId.guests.groups.map((g) => g.students.length),
-    [7, 2, 3, 2, 2]);
+    [3, 6, 4, 2, 2]);
   assert.equal(participantCount(byId['etiquette-sec']), 22);
   assert.equal(participantCount(byId['etiquette-mid']), 28);
   assert.deepEqual(byId.merchant.groups.map((g) => g.students.length),

@@ -6,7 +6,7 @@
 // with a cache-busting parameter. A per-session guard prevents reload
 // loops, and a first visit only records the version (the versioned asset
 // URLs in index.html already guarantee fresh files then).
-export const UI_VERSION = '2026.12.24-1';
+export const UI_VERSION = '2026.12.24-2';
 const SEEN_KEY = 'manafeth_ui_version';
 const RELOADED_KEY = 'manafeth_ui_reloaded_for';
 async function checkVersion() {
