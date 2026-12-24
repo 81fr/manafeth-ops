@@ -1,7 +1,7 @@
-import {CAMP} from './campData.js?v=2026.12.24-2';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.24-2';
-import {waMeLink} from './opsPlusLogic.js?v=2026.12.24-2';
-import {CAMP_PARTICIPANTS, participantsGrids} from './campParticipants.js?v=2026.12.24-2';
+import {CAMP} from './campData.js?v=2026.12.24-3';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.24-3';
+import {waMeLink} from './opsPlusLogic.js?v=2026.12.24-3';
+import {CAMP_PARTICIPANTS, participantsGrids} from './campParticipants.js?v=2026.12.24-3';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -230,6 +230,77 @@ export function helpersGrid() {
     rows: [...head, ...body, ...foot].map((cells) => ({cells}))};
 }
 
+// Faisal 2026-12-24: the general sheet shows each teacher's stage in front
+// of his name (المرحلة | المجموعة | مسؤول الصف | مسؤول المرحلة), but his
+// personal schedule never said it — Ibrahim Hammoud could not tell who he
+// prays with. Derive it from the general sheet itself, never a hand list:
+// مسؤول صف / مسؤول مرحلة = his own stage/group; a period activity cell
+// naming him = the stage he serves that period. Cells merged across stage
+// boundaries (reception, prayers, تكريم, مغادرة) are camp-wide, not a stage.
+const STAGE_ORDER = ['الأولية', 'العليا', 'المتوسطة', 'الثانوية'];
+const stageWords = (text) => {
+  const t = normName(text), out = [];
+  if (t.includes('الاوليه')) out.push('الأولية');
+  if (t.includes('العليا') || /(^|\s)سادس(\s|$)/.test(t)) out.push('العليا');
+  if (t.includes('المتوسط')) out.push('المتوسطة');
+  if (t.includes('الثانوي')) out.push('الثانوية');
+  return out;
+};
+export function personStageInfo(person, general = CAMP.general) {
+  const empty = {stages: [], groups: [], ownStages: [], ownGroups: [],
+    byPeriod: {}, label: ''};
+  if (!person?.name) return empty;
+  const keys = nameKeys(person.name);
+  const cells = placedCells(general);
+  const at = (row, col) => cells.find((c) => c.row === row && c.col === col)?.v || '';
+  const stageAt = (row) => cells.filter((c) => c.col === 0 && c.row <= row && c.v)
+    .at(-1)?.v || '';
+  const stages = new Set(), groups = new Set(),
+    ownStages = new Set(), ownGroups = new Set(), byPeriod = {};
+  const serve = (period, stage) => {
+    if (!stage) return;
+    stages.add(stage);
+    (byPeriod[period] ??= new Set()).add(stage);
+  };
+  for (let ri = 5; ri <= 17; ri++) {
+    const stage = stageAt(ri), group = at(ri, 1);
+    if (group && mentionsName(at(ri, 2), keys)) {
+      stages.add(stage); groups.add(group);
+      ownStages.add(stage); ownGroups.add(group);
+    }
+    const mgr = cells.find((c) => c.col === 3 && c.row <= ri && ri < c.row + c.rs);
+    if (mgr && mentionsName(mgr.v, keys)) {
+      stages.add(stage); ownStages.add(stage);
+    }
+  }
+  for (const c of cells) {
+    if (c.row < 5 || c.row > 17 || c.col < 4 || !mentionsName(c.v, keys)) continue;
+    if (stageAt(c.row) !== stageAt(Math.min(c.row + c.rs - 1, 17))) continue;
+    serve(c.col - 4, stageAt(c.row));
+  }
+  // الفعالية / المسؤول table: stage words in the activity title or on the
+  // person's own line (إيتكيت المجالس سادس والمتوسط والثانوي).
+  let activity = '';
+  for (let ri = 21; ri <= 38; ri++) {
+    const act = at(ri, 0), who = at(ri, 2);
+    if (act) activity = act;
+    if (!who || !mentionsName(who, keys)) continue;
+    const ownLine = who.split('\n').find((l) => mentionsName(l, keys)) || '';
+    for (const stage of [...stageWords(activity), ...stageWords(ownLine)])
+      stages.add(stage);
+  }
+  const sortStages = (set) => STAGE_ORDER.filter((s) => set.has(s));
+  const stageList = sortStages(stages), groupList = [...groups];
+  const label = stageList.length
+    ? 'المرحلة: ' + stageList.join('، ') +
+      (groupList.length ? '   |   المجموعة: ' + groupList.join('، ') : '')
+    : '';
+  return {stages: stageList, groups: groupList,
+    ownStages: sortStages(ownStages), ownGroups: [...ownGroups],
+    byPeriod: Object.fromEntries(Object.entries(byPeriod)
+      .map(([k, v]) => [k, sortStages(v)])), label};
+}
+
 // Personal rows in مبارك-page shape: من | إلى | المهمة | المكان | المطلوب منك
 export function personalRows(person, general = CAMP.general) {
   if (!person) return [];
@@ -246,7 +317,38 @@ export function personalRows(person, general = CAMP.general) {
       return [from, to, task || t.period, place, text.replace(/\n/g, ' — ')];
     });
   }
-  return [...base, ...linkedRows(person.name, base, general)];
+  const rows = [...base, ...linkedRows(person.name, base, general)];
+  // Say who each period is with: his own group/stage at reception, prayers,
+  // تكريم and مغادرة; the served stage at activity periods.
+  const info = personStageInfo(person, general);
+  if (!info.label) return rows;
+  const ownPhrase = info.ownGroups.length
+    ? `طلاب ${info.ownGroups.join(' و')} (${info.ownStages.join('، ')})`
+    : info.ownStages.length ? `طلاب ${info.ownStages.join(' و')}` : '';
+  const clock = (t) => String(t).replace(/\s*م\s*$/, '').trim();
+  return rows.map((r) => {
+    const period = CAMP.times.findIndex((t) => {
+      const [from, to] = splitTime(t);
+      return clock(from) === clock(r[0]) && clock(to) === clock(r[1]);
+    });
+    if (period < 0 || /^(مسؤول صف|مسؤول مرحلة|مسؤول الفعالية|فريق العمل)/.test(r[2]))
+      return r;
+    const served = info.byPeriod[period];
+    const phrase = [2, 4, 5].includes(period)
+      ? (ownPhrase || (served?.length ? `طلاب ${served.join(' و')}` : ''))
+      : ownPhrase;
+    if (!phrase) return r;
+    const said = [info.ownGroups, info.ownStages, served || []].flat()
+      .some((s) => s && (r[2].includes(s) || r[4].includes(s) ||
+        r[2].includes(s.replace(/ة$/, '')) || r[4].includes(s.replace(/ة$/, ''))));
+    if (said) return r;
+    const out = [...r];
+    if (!out[3]) out[3] = 'مع ' + phrase;
+    out[4] = out[4] === out[2]
+      ? `${CAMP.periods[period]}: مع ${phrase}`
+      : `${out[4]} — مع ${phrase}`;
+    return out;
+  });
 }
 
 // Faisal 2026-12-23: a supervisor's reference is his stage manager
@@ -291,6 +393,9 @@ export function personalGrid(person, general = CAMP.general) {
     [{v: person?.name || '', bg: YELLOW, fg: NAVY, b: true, s: 22, span: [1, 5]}],
     [{v: `${person?.main || ''}${bus ? '   |   مسؤول الحافلة ' + bus : ''}   |   ${CAMP.date}`,
       bg: CREAM, fg: NAVY, b: true, s: 14, span: [1, 5]}],
+    ...(personStageInfo(person, general).label
+      ? [[{v: personStageInfo(person, general).label,
+          bg: YELLOW, fg: NAVY, b: true, s: 14, span: [1, 5]}]] : []),
     [{v: referenceLine(person, general), bg: SKY, fg: NAVY, b: true, s: 13, span: [1, 5]}],
     ['من', 'إلى', 'المهمة', 'المكان', 'المطلوب منك'].map((v) =>
       ({v, bg: NAVY, fg: '#FFFFFF', b: true, s: 14})),

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {CAMP} from '../src/timetable/campData.js';
 import {campForEmployee, campPersonFor, linkedRows, personalRows,
-  personalGrid, referenceLine, stageManagers} from '../src/timetable/camp.js';
+  personalGrid, personStageInfo, referenceLine, stageManagers} from '../src/timetable/camp.js';
 
 test('camp data: general sheet and 34 staff, one unmatched name', () => {
   assert.equal(CAMP.general.rows.length, 48);
@@ -131,8 +131,47 @@ test('personal reference is the stage manager, not the event manager', () => {
   assert.match(referenceLine(campForEmployee('EMP-15')), /مسؤول الفعالية: فهد زامل/);
   assert.match(referenceLine(campForEmployee('EMP-30')), /مسؤول الفعالية: فهد زامل/);
   // The printed/PDF personal grid carries the same reference line.
-  const head = personalGrid(campForEmployee('EMP-01')).rows[3].cells[0].v;
+  const head = personalGrid(campForEmployee('EMP-01')).rows[4].cells[0].v;
   assert.match(head, /مرجعيتك: مسؤول المرحلة: فيصل كساب/);
+});
+
+test('personal schedule shows the stage from the general sheet (Ibrahim)', () => {
+  // Faisal 2026-12-24: Ibrahim Hammoud is مسؤول صف ثالث متوسط in the
+  // general sheet; his personal schedule must say his stage/group and who
+  // he prays with instead of a bare «الصلاة مع طلابه».
+  const ibrahim = campForEmployee('EMP-13');
+  assert.deepEqual(personStageInfo(ibrahim).stages, ['المتوسطة']);
+  assert.deepEqual(personStageInfo(ibrahim).groups, ['ثالث متوسط']);
+  const grid = personalGrid(ibrahim);
+  assert.match(grid.rows[3].cells[0].v, /المرحلة: المتوسطة.*المجموعة: ثالث متوسط/);
+  const rows = personalRows(ibrahim);
+  for (const prayer of ['صلاة العصر', 'صلاة المغرب', 'صلاة العشاء']) {
+    const row = rows.find((r) => r[4].startsWith(prayer));
+    assert.ok(row, prayer);
+    assert.equal(row[3], 'مع طلاب ثالث متوسط (المتوسطة)');
+  }
+  assert.match(rows[0][4], /الاستقبال: مع طلاب ثالث متوسط/);
+  assert.match(rows.at(-1)[4], /مع طلاب ثالث متوسط/);
+  // One of each stage, read from the general sheet.
+  assert.equal(personStageInfo(campForEmployee('EMP-01')).label,
+    'المرحلة: الأولية   |   المجموعة: أول ابتدائي');
+  assert.equal(personStageInfo(campForEmployee('EMP-02')).label,
+    'المرحلة: العليا   |   المجموعة: ثالث ابتدائي');
+  assert.equal(personStageInfo(campForEmployee('EMP-17')).label,
+    'المرحلة: المتوسطة');
+  assert.equal(personStageInfo(campForEmployee('EMP-11')).label,
+    'المرحلة: الثانوية   |   المجموعة: نجوم الأثر');
+  // Multi-stage activity staff show every stage they serve.
+  assert.deepEqual(personStageInfo(campForEmployee('EMP-24')).stages,
+    ['العليا', 'المتوسطة', 'الثانوية']);
+  assert.deepEqual(personStageInfo(campForEmployee('EMP-38')).stages,
+    ['الأولية', 'العليا']);
+  // نظام / event manager: no invented stage.
+  for (const id of ['EMP-15', 'EMP-21', 'EMP-34', 'EMP-35', 'EMP-30'])
+    assert.equal(personStageInfo(campForEmployee(id)).label, '', id);
+  const withStage = CAMP.staff.filter((s) => personStageInfo(s).label);
+  assert.equal(withStage.length, 26);
+  assert.equal(CAMP.staff.length - withStage.length, 8);
 });
 
 import {CAMP_STAGES, stageGrids} from '../src/timetable/camp.js';
@@ -159,7 +198,7 @@ test('time/period header rows detected in every camp table; print repeats them',
   for (const name of ['جدول الأولية', 'جدول العليا', 'جدول المتوسط', 'جدول الثانوي',
       'تفصيل الابتدائي', 'تفصيل المتوسط', 'تفصيل الثانوي'])
     assert.deepEqual(campHeaderRows(CAMP.sheets[name]), [2], name);
-  assert.deepEqual(campHeaderRows(personalGrid(campForEmployee('EMP-01'))), [4]);
+  assert.deepEqual(campHeaderRows(personalGrid(campForEmployee('EMP-01'))), [5]);
   assert.deepEqual(campHeaderRows(stageHeaderGrid(STAGES2[0])), []);
   // Print: header in <thead> (repeats each page), title rows before it.
   const html = gridPrintHtml(CAMP.general);
