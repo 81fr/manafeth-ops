@@ -1,7 +1,7 @@
-import {CAMP} from './campData.js?v=2026.12.24-3';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.24-3';
-import {waMeLink} from './opsPlusLogic.js?v=2026.12.24-3';
-import {CAMP_PARTICIPANTS, participantsGrids} from './campParticipants.js?v=2026.12.24-3';
+import {CAMP} from './campData.js?v=2026.12.24-4';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.24-4';
+import {waMeLink} from './opsPlusLogic.js?v=2026.12.24-4';
+import {CAMP_PARTICIPANTS, participantsGrids, participantsFor} from './campParticipants.js?v=2026.12.24-4';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -209,16 +209,16 @@ export function helpersForPerson(person) {
     mentionsName(sup.name, keys) || mentionsName(person.name, nameKeys(sup.name))));
 }
 // Full helpers table in the PDF's own shape/colors (مساعد | مهمة | مشرف).
-export function helpersGrid() {
+export function helpersGrid(list = CAMP_HELPERS) {
   const head = [
     [{v: 'سجل متابعة اللجنة الطلابية — مساعدو الطلاب أثناء برنامج المخيم',
       bg: NAVY, fg: YELLOW, b: true, s: 20, span: [1, 3]}],
-    [{v: `مخيم تراؤف الشتوي  |  إجمالي أعضاء اللجنة: ${CAMP_HELPERS.length} طالبًا`,
+    [{v: `مخيم تراؤف الشتوي  |  إجمالي أعضاء اللجنة: ${list.length} طالبًا`,
       bg: YELLOW, fg: NAVY, b: true, s: 15, span: [1, 3]}],
     ['اسم المساعد', 'المهمة', 'اسم المشرف'].map((v) =>
       ({v, bg: NAVY, fg: '#FFFFFF', b: true, s: 15})),
   ];
-  const body = CAMP_HELPERS.map((x, i) => [
+  const body = list.map((x, i) => [
     {v: '🎓 ' + x.student, bg: i % 2 ? '#EAF4FA' : '#FFFFFF', fg: NAVY, b: true, s: 15},
     {v: x.task, bg: i % 2 ? '#EAF4FA' : '#FFFFFF', fg: NAVY, b: false, s: 14},
     {v: x.supervisors.map((sup) => sup.name).join(' و '),
@@ -657,16 +657,14 @@ export function gridWithStudents(grid, links = []) {
     if (!byKey.has(l.activityKey)) byKey.set(l.activityKey, []);
     byKey.get(l.activityKey).push(l.studentName);
   }
-  const placed = placedCells(grid);
-  const keyAt = new Map(placed.map((c) => [c.row + ':' + c.col, c]));
   let ri = -1;
   return {...grid, rows: grid.rows.map((r) => {
-    ri++;
-    const occupied = new Set(placed.filter((c) => c.row === ri).map((c) => c.col));
-    let col = -1;
-    return {...r, cells: r.cells.map((c) => {
-      do { col++; } while (!occupied.has(col));
-      const names = byKey.get(ri + ':' + col);
+    ri = r._ri ?? ri + 1;
+    let col = 0;
+    return {...r, cells: r.cells.map((c, i) => {
+      const at = r._flat ? i : col;
+      col += c.span?.[1] || 1;
+      const names = byKey.get(ri + ':' + at);
       return names?.length
         ? {...c, v: String(c.v ?? '') + '\n🎓 ' + names.join('، ')} : c;
     })};
@@ -708,30 +706,111 @@ export function nowNext(rows, nowMinutes) {
   const next = timed.find((x) => x.from > nowMinutes) || null;
   return {current: current?.row || null, next: next?.row || null};
 }
+
+// Faisal 2026-12-24: the whole camp section is personal by default
+// («الخاص بي») for everyone, department heads and managers included;
+// «الكل» is a manager/head option on top. Whoever has nothing personal
+// in a tab sees the whole table there instead.
+function materializeRow(grid, ri) {
+  const cells = placedCells(grid);
+  const covering = cells.filter((c) => ri >= c.row && ri < c.row + c.rs);
+  if (covering.every((c) => c.row === ri))
+    return {...grid.rows[ri], _ri: ri};
+  const out = [];
+  for (let col = 0; col < grid.widths.length; col++) {
+    const c = covering.find((x) => col >= x.col && col < x.col + x.cs);
+    const orig = c ? grid.rows[c.row].cells[
+      cells.filter((x) => x.row === c.row).indexOf(c)] : null;
+    out.push(orig ? {...orig, span: undefined} : {v: ''});
+  }
+  return {cells: out, _ri: ri, _flat: true, h: grid.rows[ri].h};
+}
+export function filteredGeneralGrid(person, grid = CAMP.general) {
+  if (!person?.name) return {grid, fallback: true, rows: null};
+  const keys = nameKeys(person.name);
+  const info = personStageInfo(person, grid);
+  const cells = placedCells(grid);
+  const at = (row, col) => cells.find((c) => c.row === row && c.col === col)?.v || '';
+  const stageAt = (row) => cells.filter((c) => c.col === 0 && c.row <= row && c.v)
+    .at(-1)?.v || '';
+  const rowMentions = (ri) => cells.some((c) => c.row === ri &&
+    mentionsName(c.v, keys));
+  const keep = new Set([0, 1, 2, 3, 4]);
+  for (let ri = 5; ri <= 17; ri++)
+    if (info.stages.includes(stageAt(ri)) || rowMentions(ri)) keep.add(ri);
+  if (!participantsFor(person.emp).fallback) keep.add(18);
+  const activityRows = [];
+  for (let ri = 21; ri <= 38; ri++)
+    if (mentionsName(at(ri, 2), keys) || mentionsName(at(ri, 0), keys))
+      activityRows.push(ri);
+  if (activityRows.length) { keep.add(20); activityRows.forEach((ri) => keep.add(ri)); }
+  const teamRows = [];
+  for (let ri = 41; ri <= 46; ri++) if (rowMentions(ri)) teamRows.push(ri);
+  if (teamRows.length) { keep.add(40); teamRows.forEach((ri) => keep.add(ri)); }
+  const body = [...keep].filter((ri) => ri >= 5);
+  if (!body.length) return {grid, fallback: true, rows: null};
+  keep.add(47);
+  const rows = [...keep].sort((a, b) => a - b)
+    .map((ri) => materializeRow(grid, ri));
+  return {grid: {...grid, rows}, fallback: false, rows: keep};
+}
+export function filteredTasksGrid(person, grid = CAMP.sheets['مهام الموظفين']) {
+  if (!person?.name) return {grid, fallback: true};
+  const keys = nameKeys(person.name);
+  const cells = placedCells(grid);
+  const mine = cells.filter((c) => c.col === 1 && c.row >= 4 &&
+    mentionsName(c.v, keys)).map((c) => c.row);
+  if (!mine.length) return {grid, fallback: true};
+  const keep = new Set([0, 1, 2, 3]);
+  for (const ri of mine) {
+    keep.add(ri);
+    for (let up = ri - 1; up >= 4; up--) {
+      const r = grid.rows[up];
+      if (r.cells.length === 1 && r.cells[0].span?.[1] >= grid.widths.length) {
+        keep.add(up); break;
+      }
+    }
+  }
+  const rows = [...keep].sort((a, b) => a - b)
+    .map((ri) => materializeRow(grid, ri));
+  return {grid: {...grid, rows}, fallback: false};
+}
+export function visibleStages(person, grid = CAMP.general) {
+  const stages = personStageInfo(person, grid).stages;
+  if (!stages.length) return CAMP_STAGES;
+  return CAMP_STAGES.filter((x) =>
+    x.id === 'primary' ? stages.some((s) => s === 'الأولية' || s === 'العليا')
+    : x.id === 'middle' ? stages.includes('المتوسطة')
+    : stages.includes('الثانوية'));
+}
+
 // Search students / activities / places across the camp sheets + links.
-export function searchCamp(query, links = [], general = CAMP.general) {
+export function searchCamp(query, links = [], general = CAMP.general, opts = {}) {
   const q = normName(query);
   if (q.length < 2) return [];
   const out = [];
   for (const l of links)
-    if (normName(l.studentName).includes(q))
+    if ((!opts.generalRows ||
+        opts.generalRows.has(Number(String(l.activityKey).split(':')[0]))) &&
+        normName(l.studentName).includes(q))
       out.push({kind: 'طالب', label: '🎓 ' + l.studentName,
         detail: l.activityTitle, key: l.activityKey});
   for (const c of placedCells(general)) {
     const v = String(c.v || '').trim();
-    if (v && normName(v).includes(q))
+    if (v && (!opts.generalRows || opts.generalRows.has(c.row)) &&
+        normName(v).includes(q))
       out.push({kind: 'الجدول العام', label: v.split('\n')[0].slice(0, 90),
         detail: v.replace(/\n+/g, ' — ').slice(0, 160),
         key: c.row + ':' + c.col});
   }
-  for (const x of CAMP_HELPERS)
+  for (const x of (opts.helpers || CAMP_HELPERS))
     if (normName(x.student).includes(q) || normName(x.task).includes(q) ||
         x.supervisors.some((sup) => normName(sup.name).includes(q)))
       out.push({kind: 'طالب مساعد', label: '🎓 ' + x.student,
         detail: x.task + ' — مشرفه: ' +
           x.supervisors.map((sup) => sup.name).join(' و '),
         emp: x.supervisors.find((sup) => sup.emp)?.emp || null, helpers: true});
-  for (const a of CAMP_PARTICIPANTS) {
+  for (const a of (opts.participants || CAMP_PARTICIPANTS)) {
     const names = a.groups.flatMap((g) => g.teams
       ? g.teams.flatMap((t) => t.slice(1)) : g.students);
     for (const name of names)
@@ -746,7 +825,8 @@ export function searchCamp(query, links = [], general = CAMP.general) {
           a.supervisors.join(' و '), participants: true});
   }
   for (const s of CAMP.staff)
-    if (normName(s.name).includes(q) || normName(s.main).includes(q))
+    if ((!opts.staffEmp || s.emp === opts.staffEmp) &&
+        (normName(s.name).includes(q) || normName(s.main).includes(q)))
       out.push({kind: 'موظف', label: s.name, detail: s.main, emp: s.emp});
   return out.slice(0, 30);
 }
@@ -877,7 +957,9 @@ export function createCamp(React, useOps, api) {
   function CampPage() {
     const {state, currentUser} = useOps();
     const manager = isCampManager(currentUser?.employeeId);
-    const [tab, setTab] = React.useState(manager ? 'general' : 'mine');
+    const [tab, setTab] = React.useState(
+      campPersonFor(currentUser?.employeeId, currentUser?.name) ? 'mine' : 'general');
+    const [scope, setScope] = React.useState('mine'); // الخاص بي | الكل (للمديرين)
     const [pickedId, setPickedId] = React.useState('');
     const [busy, setBusy] = React.useState(false);
     const [links, setLinks] = React.useState([]);
@@ -955,7 +1037,7 @@ export function createCamp(React, useOps, api) {
       });
       return () => { live = false; clearInterval(t); };
     }, []);
-    React.useEffect(() => { setZoom(null); }, [tab, pickedId]);
+    React.useEffect(() => { setZoom(null); }, [tab, pickedId, scope]);
     // تنبيه قبل الفترة بـ5 دقائق (داخل المنصة + إشعار متصفح إن سُمح).
     React.useEffect(() => {
       if (!alertOn) return;
@@ -1060,26 +1142,56 @@ export function createCamp(React, useOps, api) {
       .filter((e) => e?.id && !e.isExcluded && e.isActive !== false)
       .slice().sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
     const me = employees.find((e) => e.id === currentUser?.employeeId);
-    const picked = manager && tab === 'person'
+    const picked = manager && pickedId
       ? employees.find((e) => e.id === pickedId) : null;
-    const viewed = picked || me;
-    const viewedId = picked ? picked.id : currentUser?.employeeId;
+    const viewed = tab === 'person' && picked ? picked : me;
+    const viewedId = tab === 'person' && picked ? picked.id
+      : currentUser?.employeeId;
     const onLeave = isOnCampLeave(viewedId, viewed);
     const person = campPersonFor(viewedId, viewed?.name || currentUser?.name);
     const generalGrid = applyOverrides(CAMP.general, overrides.general);
     const tasksGrid = applyOverrides(CAMP.sheets['مهام الموظفين'], overrides.tasks);
+    // «الخاص بي» is the default for everyone; «الكل» only for managers/
+    // department heads. A manager who picked an employee filters by him.
+    const scopeAll = manager && scope === 'all';
+    const scopeEmpId = picked ? picked.id : currentUser?.employeeId;
+    const scopeName = picked?.name || me?.name || currentUser?.name || '';
+    const scopePerson = campPersonFor(scopeEmpId, scopeName) ||
+      {emp: scopeEmpId, name: scopeName};
+    const partScope = participantsFor(scopeEmpId);
+    const partList = scopeAll ? CAMP_PARTICIPANTS : partScope.list;
+    const genScope = scopeAll ? {grid: generalGrid, fallback: false, rows: null}
+      : filteredGeneralGrid(scopePerson, generalGrid);
+    const taskScope = scopeAll ? {grid: tasksGrid, fallback: false}
+      : filteredTasksGrid(scopePerson, tasksGrid);
+    const myHelpers = helpersForPerson(scopePerson);
+    const helperList = scopeAll || !myHelpers.length ? CAMP_HELPERS : myHelpers;
+    const stageTabs = scopeAll ? CAMP_STAGES
+      : visibleStages(scopePerson, generalGrid);
+    const scopeNote = scopeAll ? ''
+      : tab === 'participants' && partScope.fallback
+        ? 'لا فعالية مشاركين مرتبطة بك، يعرض الكل'
+      : tab === 'general' && genScope.fallback
+        ? 'لا شيء خاص بك بالجدول العام، يعرض الكل'
+      : tab === 'tasks' && taskScope.fallback
+        ? 'لا سطر لك بمهام الموظفين، يعرض الكل'
+      : tab === 'helpers' && !myHelpers.length
+        ? 'لا طلاب مساعدون مرتبطون بك، يعرض الكل'
+      : ['general', 'tasks', 'helpers', 'participants'].includes(tab)
+        ? 'يعرض الخاص بـ' + scopeName + ' فقط' : '';
     const personal = tab === 'mine' || tab === 'person';
     const stage = CAMP_STAGES.find((x) => tab === 'stage:' + x.id);
     const grids = personal
       ? (person ? [personalGrid(person, generalGrid)] : [])
-      : tab === 'general' ? [gridWithStudents(generalGrid, links), helpersGrid()]
-      : tab === 'helpers' ? [helpersGrid()]
+      : tab === 'general' ? [gridWithStudents(genScope.grid, links),
+          helpersGrid(helperList)]
+      : tab === 'helpers' ? [helpersGrid(helperList)]
       : tab === 'participants' ? participantsGrids(
           query.trim().length >= 2
-            ? CAMP_PARTICIPANTS.filter((a) =>
+            ? partList.filter((a) =>
                 normName(JSON.stringify(a)).includes(normName(query.trim())))
-            : CAMP_PARTICIPANTS)
-      : tab === 'tasks' ? [tasksGrid]
+            : partList)
+      : tab === 'tasks' ? [taskScope.grid]
       : stage ? stageGrids(stage.id) : [];
     const grid = grids[0] || CAMP.general;
     const title = personal
@@ -1095,6 +1207,9 @@ export function createCamp(React, useOps, api) {
       : tab === 'tasks' ? 'مهام-موظفي-المخيم'
       : stage ? 'مخيم-تراؤف-' + stage.label
       : 'جدول-مخيم-تراؤف-الشتوي') + '.pdf';
+    React.useEffect(() => {
+      if (stage && !stageTabs.some((x) => x.id === stage.id)) setTab('mine');
+    }, [tab, scope, pickedId]);
     const naturalW = Math.max(...grids.map((g) =>
       g.widths.reduce((a, b) => a + b, 0) * 7), 1);
     const fit = boxW ? Math.min(1, boxW / naturalW) : 1;
@@ -1103,7 +1218,7 @@ export function createCamp(React, useOps, api) {
 
     const placed = tab === 'general' ? placedCells(generalGrid)
       : tab === 'tasks' ? placedCells(tasksGrid) : [];
-    const cell = (c, i, ri, col, stickyTop) => {
+    const cell = (c, i, ri, col, stickyTop, flat) => {
       const key = tab === 'general' ? activityKey(ri, col, c.v) : null;
       const linked = key ? (linksByKey.get(key) || []) : [];
       const cellKey = ri + ':' + col;
@@ -1111,7 +1226,7 @@ export function createCamp(React, useOps, api) {
       return h(stickyTop === undefined ? 'td' : 'th', {
         key: i, rowSpan: c.span?.[0], colSpan: c.span?.[1],
         id: 'camp-cell-' + cellKey,
-        onClick: editMode && manager && (tab === 'general' || tab === 'tasks')
+        onClick: editMode && manager && !flat && (tab === 'general' || tab === 'tasks')
           ? () => editCell(tab === 'general' ? 'general' : 'tasks', cellKey, c.v)
           : undefined,
         title: editMode && manager ? 'اضغط للتعديل' : undefined,
@@ -1126,7 +1241,7 @@ export function createCamp(React, useOps, api) {
                boxShadow: '0 2px 0 #b9c6cb'}),
           ...(highlight === cellKey && tab === 'general'
             ? {outline: '4px solid #e8590c', outlineOffset: -4} : {}),
-          ...(editMode && manager && (tab === 'general' || tab === 'tasks')
+          ...(editMode && manager && !flat && (tab === 'general' || tab === 'tasks')
             ? {cursor: 'pointer', outline: '1.5px dashed #e8590c', outlineOffset: -2} : {})},
       }, String(c.v ?? ''),
         linked.length > 0 && h('div', {style: {marginTop: 6, display: 'flex',
@@ -1169,7 +1284,8 @@ export function createCamp(React, useOps, api) {
           marginBottom: 22, boxShadow: '0 6px 24px rgba(18,52,61,0.18)'}},
         h('colgroup', null, g.widths.map((cw, i) =>
           h('col', {key: i, style: {width: cw * 7}}))),
-        h('tbody', null, src.rows.map((r, ri) => {
+        h('tbody', null, src.rows.map((r, ri0) => {
+          const ri = r._ri ?? ri0;
           const cols = placed.filter((c) => c.row === ri).map((c) => c.col);
           const hi = head.indexOf(ri);
           const stickyTop = hi < 0 ? undefined
@@ -1180,7 +1296,9 @@ export function createCamp(React, useOps, api) {
                 setHeadH((prev) => ({...prev, [gi]: el.offsetHeight}));
             } : undefined},
             r.cells.map((c, i) => cell(c, i, ri,
-              tab === 'general' || tab === 'tasks' ? cols[i] : i, stickyTop)));
+              r._flat ? i
+                : tab === 'general' || tab === 'tasks' ? cols[i] : i, stickyTop,
+              r._flat)));
         })));
     };
     // zoom (not transform: scale) so the sticky time/period header
@@ -1215,13 +1333,15 @@ export function createCamp(React, useOps, api) {
         h('strong', {className: 'camp-title',
           style: {fontSize: '1.15rem', color: NAVY, marginInlineEnd: 'auto'}},
           '🏕️ مخيم تراؤف الشتوي — ', CAMP.date),
+        btn('👤 الخاص بي', () => setScope('mine'), !scopeAll),
+        manager && btn('🌐 الكل', () => setScope('all'), scopeAll),
         btn('جدولي الخاص', () => setTab('mine'), tab === 'mine'),
         btn('الجدول العام', () => setTab('general'), tab === 'general'),
         btn('مهام الموظفين', () => setTab('tasks'), tab === 'tasks'),
         btn('🧑‍🎓 الطلاب المساعدون', () => setTab('helpers'), tab === 'helpers'),
         btn('🎯 المشاركون بالفعاليات', () => setTab('participants'),
           tab === 'participants'),
-        CAMP_STAGES.map((x) => btn(x.icon + ' ' + x.label,
+        stageTabs.map((x) => btn(x.icon + ' ' + x.label,
           () => setTab('stage:' + x.id), tab === 'stage:' + x.id)),
         manager && h('select', {
           className: 'camp-picker',
@@ -1298,6 +1418,8 @@ export function createCamp(React, useOps, api) {
       offline && h('p', {style: {background: '#fff3bf', borderRadius: 10,
         padding: '8px 12px', color: NAVY, fontWeight: 700}},
         '📴 أنت دون اتصال — يعرض آخر نسخة محفوظة من جداول المخيم على جهازك.'),
+      scopeNote && h('p', {style: {background: SKY, borderRadius: 10,
+        padding: '8px 12px', color: NAVY, fontWeight: 800}}, '👤 ' + scopeNote),
       alertMsg && h('div', {role: 'alert', style: {background: YELLOW,
         color: NAVY, borderRadius: 12, padding: '10px 14px', marginBottom: 12,
         fontWeight: 900}}, alertMsg,
@@ -1319,7 +1441,9 @@ export function createCamp(React, useOps, api) {
           style: {minHeight: 44, padding: '8px 12px', borderRadius: 10, fontSize: 16,
             border: `1.5px solid ${NAVY}`, fontFamily: FONT, flex: '1 1 260px',
             minWidth: 0}}),
-        query.trim().length >= 2 && searchCamp(query, links, generalGrid)
+        query.trim().length >= 2 && searchCamp(query, links, generalGrid,
+          scopeAll ? {} : {participants: partList, helpers: helperList,
+            generalRows: genScope.rows, staffEmp: scopeEmpId})
           .map((r, i) => h('button', {key: i, type: 'button',
             onClick: () => {
               if (r.participants) setTab('participants');
@@ -1336,7 +1460,9 @@ export function createCamp(React, useOps, api) {
               fontWeight: 700, fontFamily: FONT}},
             r.kind + ': ' + r.label)),
         query.trim().length >= 2 &&
-          !searchCamp(query, links, generalGrid).length &&
+          !searchCamp(query, links, generalGrid,
+            scopeAll ? {} : {participants: partList, helpers: helperList,
+              generalRows: genScope.rows, staffEmp: scopeEmpId}).length &&
           h('span', {style: {color: NAVY, fontWeight: 700}}, 'ما لقينا نتيجة.')),
       adding && manager && h('div', {style: {display: 'flex', flexWrap: 'wrap',
         gap: 8, alignItems: 'center', background: SKY, borderRadius: 12,

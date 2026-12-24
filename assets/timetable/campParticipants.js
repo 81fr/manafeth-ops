@@ -11,6 +11,7 @@ export const CAMP_PARTICIPANTS = [
   {id: 'chef', title: '👨‍🍳 مساعد الشيف أبو عمر — الطلاب المختارون', stage: '',
     period: 'الفترة الثانية', time: '5:30 – 6:05 م', place: 'مع أبو عمر الحفيتي',
     supervisors: ['يزيد ضحوي الشمري'],
+    supervisorIds: ['EMP-33'],
     groups: [{label: '', students: [
       'ماجد ناصر عبدالله صالح السهلي', 'احمد محمد ضحوي محمد الشمري',
       'فهد عناد فليح جلوي العريفي', 'خلف فرحان عويد خلف العنزي',
@@ -18,6 +19,7 @@ export const CAMP_PARTICIPANTS = [
   {id: 'guests', title: '🤝 استقبال الضيوف', stage: 'المرحلة الثانوية',
     period: 'الاستقبال', time: '3:15 – 3:35 م', place: '',
     supervisors: ['سلطان قيصوم'],
+    supervisorIds: ['EMP-19'],
     groups: [
       {label: 'الاستقبال 😊', students: ['عبدالمحسن نادر',
         'احمد محمد ضحوي', 'محمد سلمان']},
@@ -33,6 +35,7 @@ export const CAMP_PARTICIPANTS = [
     stage: 'المرحلة الثانوية', period: 'الفترة الأولى',
     time: '4:15 – 5:00 م', place: 'خيمة الألعاب الشعبية',
     supervisors: ['حمدان مرزوق الشمري', 'احمد مقبل الحربي'],
+    supervisorIds: ['EMP-32', 'EMP-20'],
     groups: [{label: '', students: [
       'بندر سلطان غثوان نوفل الشمري', 'خلف فرحان عويد خلف العنزي',
       'زياد فهد عيسى علي الحربي', 'سعد سفر سعيد عبدالله الشهراني',
@@ -49,6 +52,7 @@ export const CAMP_PARTICIPANTS = [
     period: 'الفترة الثانية', time: '5:30 – 6:05 م',
     place: 'خيمة الألعاب الشعبية',
     supervisors: ['حمدان مرزوق الشمري', 'احمد مقبل الحربي'],
+    supervisorIds: ['EMP-32', 'EMP-20'],
     groups: [{label: '', students: [
       'سند رجاء سند باطح الصلبي', 'بندر قاسم محمد لوفان حواس',
       'سالم محمد سالم عائد الجميلي', 'عبدالرحمن محمد سالم عائد الجميلي',
@@ -65,11 +69,30 @@ export const CAMP_PARTICIPANTS = [
       'عبدالله جابر خليف راشد العنزي', 'راكان غربي حميد خساف العنزي',
       'عبدالمجيد خليف علوان لطيف الظفيري', 'احمد مشعل فرحان خليفه الخالدي',
       'محمد محزم عيسى هليل العنزي']} ]},
+  {id: 'etiquette-primary', title: '🍵 إتيكيت المجالس',
+    stage: 'المرحلة الابتدائية', period: 'الفترة الثالثة',
+    time: '6:10 – 6:50 م', place: 'خيمة الألعاب الشعبية',
+    supervisors: ['حمدان مرزوق الشمري', 'احمد مقبل الحربي'],
+    supervisorIds: ['EMP-32', 'EMP-20'],
+    groups: [
+      {label: 'المجموعة الأولى', students: [
+        'عايد جمال الشمري', 'سلمان ملفي الرشيدي', 'محسن مخلف محسن',
+        'سيف خليف العنزي', 'علي ضميد الشمري', 'عبدالله عبد الكريم الشمري',
+        'خلف عبدالعزيز العنزي', 'فيصل حمود العنزي', 'مساعد محمد الظفيري',
+        'فيصل مقبل العتيبي', 'خالد عبدالله عقيل', 'فيصل عبدالله الحربي',
+        'قصي صالح الزهراني']},
+      {label: 'المجموعة الثانية', students: [
+        'عبد العزيز سعود بارد', 'ناصر فلاح الرشيدي', 'عبدالمحسن سعد الرشيدي',
+        'منصور حسن الشمري', 'عيسى عيدان الظفيري', 'نواف سعود الشمري',
+        'زياد محمد الشمري', 'حمد أحمد الشمري', 'عبدالله سعود الحربي',
+        'عبدالله مبارك الظفيري', 'عبد الرحمن خلف', 'عزام بدر الحربي',
+        'فيصل خالد الظفيري']}]},
   {id: 'merchant', title: '🛍️ التاجر الصغير', stage: 'المرحلة الثانوية',
     period: 'الفترات الأولى والثانية والثالثة',
     time: '4:15 – 5:00 م / 5:30 – 6:05 م / 6:10 – 6:50 م',
     place: 'أركان الضيافة',
     supervisors: ['قاسم سعود العنزي', 'عمر محمد العنزي'],
+    supervisorIds: ['EMP-23', 'EMP-10'],
     groups: [
       {label: 'الفترة الأولى (4:15 – 5:00 م)', students: [
         'حمد محمد ضحوي محمد الشمري', 'فيصل خالد بواع سبيل العنزي',
@@ -89,6 +112,7 @@ export const CAMP_PARTICIPANTS = [
     period: 'الفترات الأولى والثانية والثالثة',
     time: '4:15 – 5:00 م / 5:30 – 6:05 م / 6:10 – 6:50 م',
     place: 'خيمة الفعاليات', supervisors: ['محمد نومان الشمري'],
+    supervisorIds: ['EMP-06'],
     groups: [
       {label: 'البلوت', teams: [
         ['الفريق 1', 'قصي علي', 'فهد محمد'], ['الفريق 2', 'نافع لافي', 'طلال ضاهر'],
@@ -116,6 +140,7 @@ export const CAMP_PARTICIPANTS = [
     period: 'الفترات الأولى والثانية والثالثة',
     time: '4:15 – 5:00 م / 5:30 – 6:05 م / 6:10 – 6:50 م',
     place: 'خيمة الفعاليات', supervisors: ['محمد نومان الشمري'],
+    supervisorIds: ['EMP-06'],
     groups: [
       {label: 'البلوت', teams: [
         ['الفريق 1', 'محمد سلمان', 'فهد جميعان'], ['الفريق 2', 'علي لافي', 'عبدالله فهد'],
@@ -129,6 +154,17 @@ export const CAMP_PARTICIPANTS = [
         ['الفريق 1', 'هزاع صالح', 'عبدالعزيز عقيل'],
         ['الفريق 2', 'محمد مسفر', 'نايف عبدالعزيز']]}]},
 ];
+
+// Faisal 2026-12-24: participants are tied to their supervisor only —
+// «الخاص بي» shows a supervisor his own activities/students, not everyone's.
+// Whoever supervises no participants activity falls back to the full list.
+export function participantsFor(employeeId) {
+  const mine = CAMP_PARTICIPANTS.filter((a) =>
+    (a.supervisorIds || []).includes(employeeId));
+  return mine.length
+    ? {list: mine, fallback: false}
+    : {list: CAMP_PARTICIPANTS, fallback: true};
+}
 
 export const participantCount = (a) => a.groups.reduce((n, g) =>
   n + (g.teams ? g.teams.length * 2 : g.students.length), 0);
