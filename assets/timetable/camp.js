@@ -1,6 +1,7 @@
-import {CAMP} from './campData.js?v=2026.12.23-17';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.23-17';
-import {waMeLink} from './opsPlusLogic.js?v=2026.12.23-17';
+import {CAMP} from './campData.js?v=2026.12.24-1';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.24-1';
+import {waMeLink} from './opsPlusLogic.js?v=2026.12.24-1';
+import {CAMP_PARTICIPANTS, participantsGrids} from './campParticipants.js?v=2026.12.24-1';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -625,6 +626,20 @@ export function searchCamp(query, links = [], general = CAMP.general) {
         detail: x.task + ' — مشرفه: ' +
           x.supervisors.map((sup) => sup.name).join(' و '),
         emp: x.supervisors.find((sup) => sup.emp)?.emp || null, helpers: true});
+  for (const a of CAMP_PARTICIPANTS) {
+    const names = a.groups.flatMap((g) => g.teams
+      ? g.teams.flatMap((t) => t.slice(1)) : g.students);
+    for (const name of names)
+      if (normName(name).includes(q))
+        out.push({kind: 'مشارك', label: '🎓 ' + name,
+          detail: a.title + ' — ' + a.period + ' ' + a.time,
+          participants: true});
+    if (normName(a.title).includes(q) ||
+        a.supervisors.some((x) => normName(x).includes(q)))
+      out.push({kind: 'فعالية', label: a.title,
+        detail: a.period + ' ' + a.time + ' — المشرف: ' +
+          a.supervisors.join(' و '), participants: true});
+  }
   for (const s of CAMP.staff)
     if (normName(s.name).includes(q) || normName(s.main).includes(q))
       out.push({kind: 'موظف', label: s.name, detail: s.main, emp: s.emp});
@@ -954,17 +969,24 @@ export function createCamp(React, useOps, api) {
       ? (person ? [personalGrid(person, generalGrid)] : [])
       : tab === 'general' ? [gridWithStudents(generalGrid, links), helpersGrid()]
       : tab === 'helpers' ? [helpersGrid()]
+      : tab === 'participants' ? participantsGrids(
+          query.trim().length >= 2
+            ? CAMP_PARTICIPANTS.filter((a) =>
+                normName(JSON.stringify(a)).includes(normName(query.trim())))
+            : CAMP_PARTICIPANTS)
       : tab === 'tasks' ? [tasksGrid]
       : stage ? stageGrids(stage.id) : [];
     const grid = grids[0] || CAMP.general;
     const title = personal
       ? `مهام المخيم — ${person?.name || viewed?.name || ''}`
       : tab === 'helpers' ? 'الطلاب المساعدون — مخيم تراؤف الشتوي'
+      : tab === 'participants' ? 'المشاركون بالفعاليات — مخيم تراؤف الشتوي'
       : tab === 'tasks' ? 'مهام موظفي مخيم تراؤف الشتوي'
       : stage ? `جدول فعاليات المرحلة ${stage.label} — مخيم تراؤف الشتوي`
       : 'جدول فعاليات مخيم تراؤف الشتوي';
     const file = (personal ? 'مهام-المخيم'
       : tab === 'helpers' ? 'الطلاب-المساعدون-المخيم'
+      : tab === 'participants' ? 'المشاركون-بالفعاليات-المخيم'
       : tab === 'tasks' ? 'مهام-موظفي-المخيم'
       : stage ? 'مخيم-تراؤف-' + stage.label
       : 'جدول-مخيم-تراؤف-الشتوي') + '.pdf';
@@ -1092,6 +1114,8 @@ export function createCamp(React, useOps, api) {
         btn('الجدول العام', () => setTab('general'), tab === 'general'),
         btn('مهام الموظفين', () => setTab('tasks'), tab === 'tasks'),
         btn('🧑‍🎓 الطلاب المساعدون', () => setTab('helpers'), tab === 'helpers'),
+        btn('🎯 المشاركون بالفعاليات', () => setTab('participants'),
+          tab === 'participants'),
         CAMP_STAGES.map((x) => btn(x.icon + ' ' + x.label,
           () => setTab('stage:' + x.id), tab === 'stage:' + x.id)),
         manager && h('select', {
@@ -1193,7 +1217,8 @@ export function createCamp(React, useOps, api) {
         query.trim().length >= 2 && searchCamp(query, links, generalGrid)
           .map((r, i) => h('button', {key: i, type: 'button',
             onClick: () => {
-              if (r.helpers && !manager) setTab('helpers');
+              if (r.participants) setTab('participants');
+              else if (r.helpers && !manager) setTab('helpers');
               else if (r.emp) { setPickedId(r.emp); setTab(manager ? 'person' : 'mine'); }
               else {
                 setTab('general'); setHighlight(r.key || '');
