@@ -1,7 +1,8 @@
-import {CAMP} from './campData.js?v=2026.12.24-6';
-import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.24-6';
-import {waMeLink} from './opsPlusLogic.js?v=2026.12.24-6';
-import {CAMP_PARTICIPANTS, participantsGrids, participantsFor} from './campParticipants.js?v=2026.12.24-6';
+import {CAMP} from './campData.js?v=2026.12.24-7';
+import {pdfFromJpeg} from './scheduleExport.js?v=2026.12.24-7';
+import {waMeLink} from './opsPlusLogic.js?v=2026.12.24-7';
+import {CAMP_PARTICIPANTS, participantsGrids, participantsFor} from './campParticipants.js?v=2026.12.24-7';
+import {shouldAutoOpenCamp} from './campAutoOpen.js?v=2026.12.24-7';
 
 // «مخيم تراؤف الشتوي» — separate camp section, data/design from Faisal's
 // sheet (جدول الفعاليات العام + مهام الموظفين، والخاص بنفس قالب صفحة مبارك).
@@ -1137,7 +1138,8 @@ export function createCamp(React, useOps, api) {
   const h = React.createElement;
   function CampNavButton({active, onNavigate}) {
     return h('button', {
-      type: 'button', className: 'nav-item' + (active ? ' active' : ''),
+      type: 'button', 'data-camp-nav': '1',
+      className: 'nav-item' + (active ? ' active' : ''),
       style: {border: `1.5px solid ${BLUE}`,
         background: active ? undefined : 'rgba(89,182,231,0.14)', fontWeight: 800},
       onClick: () => onNavigate?.('camp'),
@@ -1151,8 +1153,11 @@ export function createCamp(React, useOps, api) {
   function CampPage() {
     const {state, currentUser} = useOps();
     const manager = isCampManager(currentUser?.employeeId);
+    // Camp day (2026-12-24): everyone lands on «جدولي الخاص» («الخاص بي»
+    // scope below); other days keep the previous default.
     const [tab, setTab] = React.useState(
-      campPersonFor(currentUser?.employeeId, currentUser?.name) ? 'mine' : 'general');
+      shouldAutoOpenCamp() || campPersonFor(currentUser?.employeeId, currentUser?.name)
+        ? 'mine' : 'general');
     const [scope, setScope] = React.useState('mine'); // الخاص بي | الكل (للمديرين)
     const [pickedId, setPickedId] = React.useState('');
     const [busy, setBusy] = React.useState(false);
