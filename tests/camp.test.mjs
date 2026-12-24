@@ -30,11 +30,19 @@ test('personal schedule filters to the signed-in employee only', () => {
 test('sparse personal schedule is filled with name-linked general activities', () => {
   // نظام staff had a single personal row; the general sheet ties them to
   // «النظام — ثابتون طوال الفعالية» and فريق العمل.
-  for (const id of ['EMP-15', 'EMP-21', 'EMP-34', 'EMP-35']) {
+  for (const id of ['EMP-21', 'EMP-34']) {
     const rows = personalRows(campForEmployee(id));
     assert.equal(rows.length, 3, id);
     assert.match(rows[1][2], /النظام/);
     assert.equal(rows[2][2], 'فريق العمل');
+  }
+  // صالح/أحمد غانم also get their الفترة الأولى place row (2026-12-24).
+  for (const id of ['EMP-15', 'EMP-35']) {
+    const rows = personalRows(campForEmployee(id));
+    assert.equal(rows.length, 4, id);
+    assert.equal(rows[1][0], '4:15', id);
+    assert.match(rows[2][2], /النظام/);
+    assert.equal(rows[3][2], 'فريق العمل');
   }
   const fahad = personalRows(campForEmployee('EMP-30'));
   assert.equal(fahad.length, 2);
@@ -145,11 +153,16 @@ test('personal schedule shows the stage from the general sheet (Ibrahim)', () =>
   const grid = personalGrid(ibrahim);
   assert.match(grid.rows[3].cells[0].v, /المرحلة: المتوسطة.*المجموعة: ثالث متوسط/);
   const rows = personalRows(ibrahim);
-  for (const prayer of ['صلاة العصر', 'صلاة المغرب', 'صلاة العشاء']) {
+  for (const prayer of ['صلاة المغرب', 'صلاة العشاء']) {
     const row = rows.find((r) => r[4].startsWith(prayer));
     assert.ok(row, prayer);
     assert.equal(row[3], 'مع طلاب ثالث متوسط (المتوسطة)');
   }
+  // Asr place is now the middle-stage prep place (Faisal 2026-12-24),
+  // with who he prays with still said in المطلوب.
+  const asr = rows.find((r) => r[4].startsWith('صلاة العصر'));
+  assert.equal(asr[3], 'المصلى');
+  assert.match(asr[4], /مع طلاب ثالث متوسط \(المتوسطة\)/);
   assert.match(rows[0][4], /الاستقبال: مع طلاب ثالث متوسط/);
   assert.match(rows.at(-1)[4], /مع طلاب ثالث متوسط/);
   // One of each stage, read from the general sheet.
@@ -390,4 +403,60 @@ test('camp section is personal by default (الخاص بي), الكل for manage
   assert.match(js, /btn\('👤 الخاص بي'/);
   assert.match(js, /manager && btn\('🌐 الكل'/);
   assert.match(js, /لا فعالية مشاركين مرتبطة بك، يعرض الكل/);
+});
+
+import {placesGrid, placesForPerson} from '../src/timetable/camp.js';
+test('camp places layer: Faisal 2026-12-24 places/distributions', () => {
+  const rowAt = (id, from) => personalRows(campForEmployee(id))
+    .find((r) => r[0].trim() === from);
+  // الفترة الأولى (عليا) places, incl. inserted rows for نظام staff.
+  assert.equal(rowAt('EMP-35', '4:15')[3], 'الملعب');
+  assert.match(rowAt('EMP-35', '4:15')[2], /مشرف النظام/);
+  assert.equal(rowAt('EMP-15', '4:15')[3],
+    'واحة الألعاب (الطين والألعاب الصغيرة)');
+  assert.match(rowAt('EMP-15', '4:15')[4], /مساعدك علي لافي/);
+  assert.equal(rowAt('EMP-04', '4:15')[3], 'الملعب');
+  assert.equal(rowAt('EMP-07', '4:15')[3], 'الملعب');
+  assert.equal(rowAt('EMP-14', '4:15')[3], 'الطائرة');
+  assert.equal(rowAt('EMP-02', '4:15')[3], 'السكوترات');
+  assert.match(rowAt('EMP-02', '4:15')[4], /مساعدك سند عبدالله/);
+  assert.equal(rowAt('EMP-12', '4:15')[3], 'النطيطات');
+  assert.match(rowAt('EMP-12', '4:15')[4], /مساعدك نواف عبدالعزيز/);
+  assert.equal(rowAt('EMP-10', '4:15')[3], 'بوابة التاجر الصغير');
+  assert.match(rowAt('EMP-10', '4:15')[4], /خالد لافي الشمري/);
+  // المتوسط – فعاليات العريض.
+  assert.equal(rowAt('EMP-09', '4:15')[3], 'يمين المسرح');
+  assert.equal(rowAt('EMP-18', '4:15')[3], 'يسار المسرح');
+  assert.equal(rowAt('EMP-13', '4:15')[3], 'مقابل المسرح');
+  assert.match(rowAt('EMP-24', '4:15')[4], /مع العريض في المسرح/);
+  // التحضير بعد صلاة العصر by stage + distribution note.
+  assert.equal(rowAt('EMP-13', '3:35')[3], 'المصلى');
+  assert.equal(rowAt('EMP-01', '3:35 م')[3], 'الخيمة الكبيرة');
+  assert.equal(rowAt('EMP-02', '3:35')[3], 'الخيمة الكبيرة');
+  assert.equal(rowAt('EMP-11', '3:35')[3], 'الساحة أمام خيمة الضيافة');
+  for (const id of ['EMP-13', 'EMP-02', 'EMP-11', 'EMP-10'])
+    assert.match(rowAt(id, '3:35')[4],
+      /بعد التحضير والوجبة يتم توزيع الطلاب المشاركين/, id);
+  // الفترة الثانية – توزيع المساعدين (original helper links untouched).
+  assert.match(rowAt('EMP-02', '5:30')[4], /مساعدك سند عبدالله – صف ثالث متوسط/);
+  assert.match(rowAt('EMP-07', '5:30')[4], /مساعدك علي لافي – صف سادس/);
+  assert.match(rowAt('EMP-04', '5:30')[4], /مساعدك نواف عبدالعزيز – صف رابع/);
+  // Grouped places grid: all for managers, filtered in الخاص بي.
+  const all = JSON.stringify(placesGrid());
+  for (const text of ['السكوترات', 'النطيطات', 'بوابة التاجر الصغير',
+    'يمين المسرح', 'مقابل المسرح', 'الخيمة الكبيرة',
+    'الساحة أمام خيمة الضيافة', 'صف ثالث متوسط'])
+    assert.ok(all.includes(text), text);
+  const ahmedPlaces = JSON.stringify(
+    placesGrid(campForEmployee('EMP-35')));
+  assert.ok(ahmedPlaces.includes('أحمد غانم'));
+  assert.ok(!ahmedPlaces.includes('السكوترات'));
+  assert.ok(JSON.stringify(placesGrid(campForEmployee('EMP-13'), 'middle'))
+    .includes('مقابل المسرح'));
+  // Scoped search does not leak other people's places.
+  assert.equal(searchCamp('السكوترات', [], CAMP.general,
+    {places: placesForPerson(campForEmployee('EMP-35'))})
+    .filter((r) => r.kind === 'مكان').length, 0);
+  assert.ok(searchCamp('السكوترات')
+    .some((r) => r.kind === 'مكان'));
 });
